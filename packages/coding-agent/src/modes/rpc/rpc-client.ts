@@ -1498,6 +1498,15 @@ export class RpcClient {
 		return this.#getData<{ toolNames: string[] }>(response).toolNames;
 	}
 
+	/**
+	 * Replace the active tool allowlist for the RPC session.
+	 * Changes take effect before the next model call.
+	 */
+	async setActiveTools(toolNames: string[]): Promise<string[]> {
+		const response = await this.#send({ type: "set_active_tools", toolNames });
+		return this.#getData<{ toolNames: string[] }>(response).toolNames;
+	}
+
 	// =========================================================================
 	// Helpers
 	// =========================================================================
