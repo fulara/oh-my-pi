@@ -573,7 +573,14 @@ import {
 	type SessionMaintenanceHost,
 } from "./session-maintenance";
 import { classifyTitleDrift } from "./title-drift-classifier";
-import { cleanupEmptyMoveSession, copySessionArtifacts, extractSessionInit, SessionManager } from "./session-manager";
+import {
+	cleanupEmptyMoveSession,
+	copySessionArtifacts,
+	type DetachedBranchSnapshot,
+	extractSessionInit,
+	type PersistedSessionInit,
+	SessionManager,
+} from "./session-manager";
 import { SessionMemory, type SessionMemoryHost } from "./session-memory";
 import { buildSessionMetadata } from "./session-metadata";
 import { SessionProviderBoundary, type SessionProviderBoundaryHost } from "./session-provider-boundary";
@@ -15328,7 +15335,9 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	 * streaming assistant text so the model sees the half-finished response
 	 * rather than missing context.
 	 */
-	async runEphemeralTurn(args: EphemeralTurnOptions): Promise<EphemeralTurnResult> {
+	async runEphemeralTurn(
+		args: EphemeralTurnOptions & { baseMessages?: AgentMessage[] },
+	): Promise<EphemeralTurnResult> {
 		const model = this.model;
 		if (!model) {
 			throw new Error("No active model on session");
@@ -15375,7 +15384,13 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		// Created with the snapshot so the entry sits on the leaf the turn read.
 		const usageReporter =
 			args.onUsage ?? (args.purpose ? journalCompletion(this.sessionManager, { purpose: args.purpose }) : undefined);
-		const snapshot = this.#buildEphemeralSnapshot(args.promptText, history, promptImages, args.conversationKey);
+		const snapshot = this.#buildEphemeralSnapshot(
+			args.promptText,
+			history,
+			promptImages,
+			args.conversationKey,
+			args.baseMessages,
+		);
 		const llmMessages = await this.convertMessagesToLlm(snapshot, args.signal, model);
 		assertEphemeralTurnReady();
 		const sideContext = await this.agent.buildSideRequestContext(llmMessages, undefined, args.signal);
@@ -15540,9 +15555,10 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		history?: readonly AgentMessage[],
 		images?: ImageContent[],
 		conversationKey?: string,
+		baseMessages?: AgentMessage[],
 	): AgentMessage[] {
-		const messages = [...this.messages];
-		const streaming = this.agent.state.streamMessage;
+		const messages = baseMessages ? structuredClone(baseMessages) : [...this.messages];
+		const streaming = baseMessages ? undefined : this.agent.state.streamMessage;
 		if (streaming && streaming.role === "assistant" && Array.isArray(streaming.content)) {
 			const preservedBlocks: AssistantMessage["content"] = [];
 			// Preserve thinking blocks: DeepSeek-class encoders replay them as
@@ -16283,6 +16299,53 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		}
 	}
 
+	captureBtwBranchSnapshot(): DetachedBranchSnapshot {
+		const snapshot = this.sessionManager.captureDetachedBranchSnapshot();
+		const liveMessage = this.isStreaming ? this.agent.state.messages.at(-1) : undefined;
+		if (liveMessage?.role === "assistant") {
+			snapshot.transientMessages.push(sanitizeAssistantForReparentedHistory(structuredClone(liveMessage)));
+		}
+		return snapshot;
+	}
+
+	btwMessagesFromSnapshot(snapshot: DetachedBranchSnapshot): AgentMessage[] {
+		return [
+			...this.sessionManager.buildDetachedBranchContext(snapshot).messages,
+			...structuredClone(snapshot.transientMessages),
+		];
+	}
+
+	async promoteBtwBranch(
+		snapshot: DetachedBranchSnapshot,
+		question: string,
+		assistantMessage: AssistantMessage,
+	): Promise<{ sessionId: string; sessionFile: string }> {
+		const result = this.sessionManager.createDetachedBranchedSession(
+			snapshot,
+			[
+				{ role: "user", content: [{ type: "text", text: question }], timestamp: Date.now() },
+				sanitizeAssistantForReparentedHistory(assistantMessage),
+			],
+			`BTW: ${question}`,
+		);
+		const oldArtifactDir = snapshot.sourceSessionFile.slice(0, -6);
+		const newArtifactDir = result.sessionFile.slice(0, -6);
+		try {
+			const oldDirStat = await fs.promises.stat(oldArtifactDir);
+			if (oldDirStat.isDirectory()) {
+				await fs.promises.cp(oldArtifactDir, newArtifactDir, { recursive: true });
+			}
+		} catch (err) {
+			if (!isEnoent(err)) {
+				logger.warn("Failed to copy artifacts during /btw promotion", {
+					oldArtifactDir,
+					newArtifactDir,
+					error: err instanceof Error ? err.message : String(err),
+				});
+			}
+		}
+		return result;
+	}
 	/** Promotes a completed /btw answer from the explicitly authorized session and leaf. */
 	async branchFromBtw(
 		question: string,
