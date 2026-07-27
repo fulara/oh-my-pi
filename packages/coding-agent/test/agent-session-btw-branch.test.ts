@@ -246,3 +246,59 @@ it("refuses when post-prompt work starts a turn while a branch hook is pending",
 	session.queueDeferredMessage({ role: "custom", customType: "hidden", content: "", display: false, timestamp: 0 });
 	await expectBusy(harness);
 });
+
+// Fura fork: a /btw promotion carries the visible in-flight assistant response.
+it("captures and promotes the visible in-flight assistant response", async () => {
+	const providerStarted = Promise.withResolvers<void>();
+	const providerRelease = Promise.withResolvers<void>();
+	const { session } = createTestSession({
+		sessionManager: "persisted",
+		mock: {
+			handler: async () => {
+				providerStarted.resolve();
+				await providerRelease.promise;
+				return { content: ["source response completed"] };
+			},
+		},
+	});
+	session.sessionManager.appendMessage({ role: "user", content: "seed", timestamp: Date.now() - 1 });
+	session.agent.replaceMessages(session.sessionManager.buildSessionContext().messages);
+	await session.sessionManager.flush();
+
+	const promptPromise = session.prompt("main prompt");
+	await providerStarted.promise;
+	const partialMessage: AssistantMessage = {
+		...btwAssistant(),
+		content: [{ type: "text", text: "visible source response so far" }],
+	};
+	session.agent.emitExternalEvent({
+		type: "message_update",
+		message: partialMessage,
+		assistantMessageEvent: {
+			type: "text_delta",
+			contentIndex: 0,
+			delta: "visible source response so far",
+			partial: partialMessage,
+		},
+	});
+	const visible = expect.objectContaining({
+		role: "assistant",
+		content: [{ type: "text", text: "visible source response so far" }],
+	});
+
+	const snapshot = session.captureBtwBranchSnapshot();
+	expect(snapshot.transientMessages).toEqual([visible]);
+	expect(session.btwMessagesFromSnapshot(snapshot)).toContainEqual(visible);
+
+	const promoted = await session.promoteBtwBranch(snapshot, "side question", btwAssistant());
+	const promotedMessages = (await Bun.file(promoted.sessionFile).text())
+		.trim()
+		.split("\n")
+		.map(line => JSON.parse(line) as { type: string; message?: AssistantMessage })
+		.filter(entry => entry.type === "message")
+		.map(entry => entry.message);
+	expect(promotedMessages).toContainEqual(visible);
+
+	providerRelease.resolve();
+	await promptPromise;
+});
