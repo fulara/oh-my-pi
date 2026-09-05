@@ -162,6 +162,22 @@ describe("RPC subagent registry", () => {
 		}
 	});
 
+	test("rejects branch while the session is streaming or compacting", async () => {
+		await expect(
+			handleRpcSessionChange(createSessionChangeSession({ isStreaming: true }), {
+				type: "branch",
+				entryId: "entry-1",
+			}),
+		).rejects.toThrow("Cannot branch while a response is in progress");
+
+		await expect(
+			handleRpcSessionChange(createSessionChangeSession({ isCompacting: true }), {
+				type: "branch",
+				entryId: "entry-1",
+			}),
+		).rejects.toThrow("Cannot branch while compaction is in progress");
+	});
+
 	test("prunes terminal lifecycle snapshots while retaining transcript selectors", () => {
 		const { registry, lifecycle } = tracked();
 		lifecycle();
