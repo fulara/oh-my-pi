@@ -496,6 +496,8 @@ export interface PromptOptions {
 	throwOnDrop?: boolean;
 	/** Image attachments. */
 	images?: ImageContent[];
+	/** Client correlation metadata carried by the actual user message. */
+	clientMessageId?: string;
 	/** Queue behavior while streaming. `"aside"` is non-interrupting — it does not steer/follow-up
 	 *  an in-flight tool batch, injecting at the next step boundary instead (see
 	 *  AgentSession.sendUserMessage's `deliverAs: "aside"`). */
@@ -568,6 +570,8 @@ export type PromptFollowUp = string | { text: string; richText: readonly RichTex
 export interface FollowUpOptions {
 	/** Structured prompt brought back to the editor on dequeue. */
 	richText?: readonly RichTextPart[];
+	/** Client correlation metadata carried by the actual user message, not synthetic messages. */
+	clientMessageId?: string;
 	/** Enqueue as a hidden developer message instead of a user follow-up. */
 	synthetic?: boolean;
 	/** Whether to expand file-based prompt templates (default: true). */
@@ -582,6 +586,8 @@ export interface FollowUpOptions {
 export interface SteerOptions {
 	/** Structured prompt brought back to the editor on dequeue. */
 	richText?: readonly RichTextPart[];
+	/** Client correlation metadata carried by the actual user message. */
+	clientMessageId?: string;
 	/** Explicit billing/initiator attribution. */
 	attribution?: MessageAttribution;
 	/** Called synchronously with the messages pushed onto the steering queue. See {@link PromptOptions.onPromptQueued}. */

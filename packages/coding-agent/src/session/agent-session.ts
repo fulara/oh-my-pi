@@ -10067,6 +10067,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 				onPromptAdmitted: onPromptQueuedAdmitted,
 				preparedInput: input,
 				promptGeneration: queueGeneration,
+				clientMessageId: options?.clientMessageId,
 			});
 			outcome.sessionClaimed = queued;
 			if (!queued) this.#reportDroppedPrompt(typedText, options, followUps);
@@ -10137,6 +10138,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 				attribution: promptAttribution,
 				prependMessages: prependNotices,
 				rawText: typedText,
+				clientMessageId: options?.clientMessageId,
 				preprocessed: { images: normalizedImages },
 				preparedInput: input,
 				onPromptAdmitted: onPromptQueuedAdmitted,
@@ -10167,6 +10169,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 					role: "user" as const,
 					content: userContent,
 					...(input.richText && { richText: input.richText }),
+					clientMessageId: options?.clientMessageId,
 					attribution: promptAttribution,
 					timestamp: submittedAt,
 				};
@@ -11250,6 +11253,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			richText: expanded === text ? options?.richText : undefined,
 			rawText: text,
 			onPromptQueued: options?.onPromptQueued,
+			clientMessageId: options?.clientMessageId,
 		});
 		const tracked = preparing.then(
 			() => {},
@@ -11315,6 +11319,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 				richText: expandedText === text ? options?.richText : undefined,
 				rawText: text,
 				onPromptQueued: options?.onPromptQueued,
+				clientMessageId: options?.clientMessageId,
 			});
 			return;
 		}
@@ -11493,6 +11498,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			 * message is not queued, matching prompt()'s idle drop.
 			 */
 			promptGeneration?: number;
+			clientMessageId?: string;
 		},
 	): Promise<boolean> {
 		const attribution = options?.attribution ?? "user";
@@ -11500,6 +11506,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		const raw = options?.rawText ?? text;
 		const rawText = this.#providerBoundary.obfuscateText(raw) ?? raw;
 		const preprocessed = options?.preprocessed;
+		const clientMessageId = options?.clientMessageId;
 		// Captured before any await below so the aside branch can detect a
 		// newSession()/switchSession() that completed while image normalization
 		// was in flight and drop a record that would otherwise land in a
@@ -11562,6 +11569,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 				role: "user",
 				content,
 				...(richText && { richText }),
+				clientMessageId,
 				attribution,
 				timestamp: timestamp ?? Date.now(),
 			};
@@ -11587,6 +11595,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			timestamp ?? Date.now(),
 			rawText,
 			richText,
+			clientMessageId,
 		);
 		options?.onPromptQueued?.(queued);
 		options?.onPromptAdmitted?.();
@@ -11611,12 +11620,14 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		timestamp: number,
 		rawText: string,
 		richText?: readonly RichTextPart[],
+		clientMessageId?: string,
 	): AgentMessage[] {
 		this.#allowQueuedMessageDrainRetry();
 		const userMessage: AgentMessage = {
 			role: "user",
 			content,
 			...(richText && { richText }),
+			clientMessageId,
 			...(mode === "steer" && { steering: true }),
 			attribution,
 			timestamp,

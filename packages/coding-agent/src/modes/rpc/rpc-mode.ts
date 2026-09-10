@@ -342,13 +342,18 @@ export async function runRpcSkillCommand(
 	prebuilt?: BuiltSkillPromptMessage,
 	onPromptAdmitted?: () => void,
 	images?: ImageContent[],
+	clientMessageId?: string,
 ): Promise<boolean> {
 	const built = prebuilt ?? (await session.buildUserSkillPrompt(invocation.skill, invocation));
-	return session.promptCustomMessage(createSkillPromptMessage(built, images), {
-		streamingBehavior,
-		queueChipText: built.details.prompt,
-		onPromptAdmitted,
-	});
+	const message = createSkillPromptMessage(built, images);
+	return session.promptCustomMessage(
+		clientMessageId ? { ...message, details: { ...message.details, clientMessageId } } : message,
+		{
+			streamingBehavior,
+			queueChipText: built.details.prompt,
+			onPromptAdmitted,
+		},
+	);
 }
 
 /**
@@ -367,6 +372,7 @@ export async function dispatchRpcSkillPrompt(input: {
 	ticket: RpcPromptTicket;
 	session: RpcSkillCommandSession;
 	message: string;
+	clientMessageId?: string;
 	streamingBehavior: "steer" | "followUp" | undefined;
 	results: RpcPromptResults;
 	onError: (error: Error) => void;
@@ -396,6 +402,7 @@ export async function dispatchRpcSkillPrompt(input: {
 				built,
 				onPromptAdmitted,
 				input.images,
+				input.clientMessageId,
 			),
 		results: input.results,
 		onError: input.onError,
@@ -2948,6 +2955,7 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 			let images = command.images;
 			// The client's user is attending: peers this instance is talking to get a fresh wake budget.
 			if (text.trim() || images?.length) agentMesh()?.noteUserInput();
+			const clientMessageId = "clientMessageId" in command ? command.clientMessageId : undefined;
 			const runner = session.extensionRunner;
 			if (runner?.hasHandlers("input")) {
 				const result = await runner.emitInput(text, images, "rpc");
@@ -2959,11 +2967,11 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 			if (!(await isCurrent())) return "cancelled";
 			if (!text.trim() && !images?.length) return "local";
 			if (command.type === "steer") {
-				await session.steer(text, images);
+				await session.steer(text, images, { clientMessageId });
 				return "admitted";
 			}
 			if (command.type === "follow_up") {
-				await session.followUp(text, images);
+				await session.followUp(text, images, { clientMessageId });
 				return "admitted";
 			}
 			if (command.type === "prompt") {
@@ -2972,6 +2980,7 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 					ticket,
 					session,
 					message: text,
+					clientMessageId,
 					streamingBehavior: command.streamingBehavior,
 					results: promptResults,
 					onError: onPromptError(command.id, "prompt"),
@@ -3048,6 +3057,7 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 				startPrompt: onPromptAdmitted =>
 					session.prompt(text, {
 						images,
+						clientMessageId,
 						...(command.type === "prompt" ? { streamingBehavior: command.streamingBehavior } : {}),
 						onPromptAdmitted,
 					}),

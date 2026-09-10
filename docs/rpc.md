@@ -131,11 +131,11 @@ Important edge behavior from runtime:
 
 ### Prompting
 
-- `{ id?, type: "prompt", message: string, images?: ImageContent[], streamingBehavior?: "steer" | "followUp" }`
-- `{ id?, type: "steer", message: string, images?: ImageContent[] }`
-- `{ id?, type: "follow_up", message: string, images?: ImageContent[] }`
 - `{ id?, type: "remove_queued_message", message: string, queue: "steering" | "followUp" }`
 - `{ id?, type: "promote_queued_message", message: string }`
+- `{ id?, type: "prompt", message: string, images?: ImageContent[], streamingBehavior?: "steer" | "followUp", clientMessageId?: string }`
+- `{ id?, type: "steer", message: string, images?: ImageContent[], clientMessageId?: string }`
+- `{ id?, type: "follow_up", message: string, images?: ImageContent[], clientMessageId?: string }`
 - `{ id?, type: "abort" }`
 - `{ id?, type: "abort_and_prompt", message: string, images?: ImageContent[] }`
 - `{ id?, type: "abort_and_restore_queue" }`
@@ -144,6 +144,19 @@ Important edge behavior from runtime:
 - `{ id?, type: "new_session", parentSession?: string, sessionId?: string }` — `sessionId` names the new session in place of a minted ID: a lowercase UUID that no saved or running session carries, else the request fails and the current session stays. Launch with `--session-id <uuid>` to name the first session.
 - `{ id?, type: "clear_context" }` — clears the conversation in place like the TUI's `/clear`: session ID, title, model, settings and transcript file are kept, a reset boundary is appended, and extensions receive `session_clear`. On success, earlier queued input does not run in the cleared conversation and outstanding prompts settle. Returns `{ droppedCount }`; fails with `session_busy` while a response streams or a foreground bash/eval runs.
 - `{ id?, type: "open_session", sessionDir?: string, sessionId?: string, provider?: string, modelId?: string }`
+
+`clientMessageId` is persistent submission correlation, separate from response `id`.
+Use a fresh unique value for each submission, even when its content is identical.
+Actual user messages retain it through preprocessing, queues, `message_start` /
+`message_end`, and persisted history. User-invoked skills instead retain it in
+`details.clientMessageId` on their visible, user-attributed `custom` / `skill-prompt`
+message. It is metadata, not provider prompt text.
+
+An acknowledgement accepts dispatch/enqueue; it does not prove consumption.
+A matching message event/history entry proves acceptance into conversation context,
+not that a provider successfully used it. Local-only commands may produce no such
+message; use their explicit completion/error response rather than guessing from
+activity, text, or aggregate queue counts.
 
 ### Protocol
 

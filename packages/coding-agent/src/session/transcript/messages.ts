@@ -108,6 +108,8 @@ export interface SkillPromptDetails {
 	/** The skill actually entered the steering queue; delivery mode alone does not set this. */
 	steering?: true;
 	lineCount: number;
+	/** Runtime-owned client correlation metadata for a visible user-invoked skill. */
+	clientMessageId?: string;
 	/** Internal: compact label shown for a queued custom message. Optional —
 	 *  non-streaming skill prompts never set it. Stripped from persisted
 	 *  `details` by `SessionManager.appendCustomMessageEntry` via the
