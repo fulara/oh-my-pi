@@ -941,6 +941,12 @@ describe("spawned app arguments", () => {
 		expect(args).toEqual(["--incognito", `--user-data-dir=${path.resolve("/tmp", "profile")}`]);
 	});
 
+	test("normalizes headless-shell profiles instead of silently using its default profile", () => {
+		expect(resolveSpawnArgs("/opt/chrome-headless-shell", ["--user-data-dir", "private-profile"], "/tmp")).toEqual([
+			`--user-data-dir=${path.resolve("/tmp", "private-profile")}`,
+		]);
+	});
+
 	test("isolates a Flatpak Chromium launcher without treating unrelated apps as browsers", () => {
 		const args = buildSpawnArgs("/var/lib/flatpak/exports/bin/com.google.Chrome", []);
 		expect(args.some(arg => arg.startsWith("--user-data-dir="))).toBe(true);
