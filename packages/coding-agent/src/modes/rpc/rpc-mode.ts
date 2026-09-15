@@ -373,11 +373,11 @@ export async function dispatchRpcSkillPrompt(input: {
 	session: RpcSkillCommandSession;
 	message: string;
 	clientMessageId?: string;
+	images?: ImageContent[];
 	streamingBehavior: "steer" | "followUp" | undefined;
 	results: RpcPromptResults;
 	onError: (error: Error) => void;
 	extensionUserMessageTracker: RpcExtensionUserMessageTracker;
-	images?: ImageContent[];
 	isCurrent?: () => boolean | Promise<boolean>;
 }): Promise<RpcSkillCommandResult | "cancelled" | null> {
 	const invocation = resolveRpcSkillInvocation(input.session, input.message);
