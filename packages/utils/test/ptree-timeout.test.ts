@@ -122,9 +122,9 @@ describe("ptree timeout", () => {
 				expect(await pidFileExists(), "the launcher must create its worker").toBe(true);
 
 				const workerPid = Number.parseInt((await Bun.file(pidFile).text()).trim(), 10);
-				const subreaper = Process.fromPid(child.pid);
+				const subreaper = nativeFromPid(child.pid);
 				const command = subreaper?.children()[0];
-				const worker = Process.fromPid(workerPid);
+				const worker = nativeFromPid(workerPid);
 				if (!subreaper || !command || !worker) throw new Error("failed to capture the subreaper process tree");
 				cleanupProcesses.push(worker, command, subreaper);
 				expect(worker.ppid, "the worker must initially belong to the supervised command").toBe(command.pid);
@@ -141,7 +141,7 @@ describe("ptree timeout", () => {
 				const pendingAdoption = { killTree: () => 0 } as unknown as Process;
 				let snapshots = 0;
 				let observedAdoption = false;
-				const controlledSubreaper = {
+				controlledSubreaper = {
 					children: (): Process[] => {
 						snapshots++;
 						if (snapshots === 1) return [commandSnapshot];
@@ -169,9 +169,10 @@ describe("ptree timeout", () => {
 						ProcessStatus.Running,
 					);
 				} finally {
-					fromPid.mockRestore();
+					controlledSubreaper = undefined;
 				}
 			} finally {
+				fromPid.mockRestore();
 				for (const processHandle of cleanupProcesses) processHandle.killTree(9);
 			}
 		});
