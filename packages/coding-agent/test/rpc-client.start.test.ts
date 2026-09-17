@@ -93,7 +93,10 @@ describe("RpcClient.start", () => {
 			env: { PI_NO_TITLE: "1" },
 		});
 
-		await expect(client.start()).rejects.toThrow(/Unknown provider.*__missing_provider__/);
+			await expect(client.start()).rejects.toThrow(/Unknown provider.*__missing_provider__/);
+		} finally {
+			await fs.rm(root, { recursive: true, force: true });
+		}
 	});
 	test("launcher builder receives the complete agent argv", async () => {
 		let received: string[] | undefined;
