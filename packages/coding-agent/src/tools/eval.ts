@@ -502,6 +502,8 @@ export class EvalTool implements AgentTool<typeof evalSchema> {
 			{
 				slug: deriveEvalJobSlug(params.title, language),
 				ownerId: session.getAgentId?.() ?? undefined,
+				ownerSessionId: session.sessionManager?.getSessionId?.() ?? session.getSessionId?.() ?? undefined,
+				toolCallId: _toolCallId,
 				foreground: !startBackgrounded,
 				intent: session.getToolCallIntent?.(toolCallId),
 			},

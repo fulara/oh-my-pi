@@ -109,6 +109,7 @@ const BOOLEAN_FIELDS = {
 	"--no-rules": "noRules",
 	"--no-context-files": "noContextFiles",
 	"--no-title": "noTitle",
+	"--no-recap": "noRecap",
 	/** RPC modes only: run extensions without a UI; `rpc-ui` tool UI remains enabled. */
 	"--no-ui": "noUi",
 	"--auto-approve": "autoApprove",

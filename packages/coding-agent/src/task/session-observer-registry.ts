@@ -32,6 +32,9 @@ export interface SubagentLifecyclePayload {
 	status: "started" | SubagentRunEnd;
 	sessionFile?: string;
 	parentToolCallId?: string;
+	/** Logical identities captured at launch, independent of registry display names. */
+	parentSessionId?: string;
+	sessionId?: string;
 	index: number;
 	/**
 	 * Spawn runs as a detached background job: the parent turn keeps working

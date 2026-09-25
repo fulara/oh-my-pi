@@ -1677,6 +1677,7 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 	}
 
 	#startManagedBashJob(options: {
+		toolCallId: string;
 		command: string;
 		commandCwd: string;
 		timeoutMs: number | undefined;
@@ -1949,6 +1950,8 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 			},
 			{
 				ownerId: this.session.getAgentId?.() ?? undefined,
+				ownerSessionId: this.session.sessionManager?.getSessionId?.() ?? this.session.getSessionId?.() ?? undefined,
+				toolCallId: options.toolCallId,
 				foreground: options.foreground,
 				process: {
 					command: observableCommand,
@@ -2210,6 +2213,7 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 				this.session,
 				{
 					name,
+					toolCallId,
 					command,
 					cwd: commandCwd,
 					pty: pty ?? true,
@@ -2279,6 +2283,7 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 				throw new ToolError("Async job manager unavailable for this session.");
 			}
 			const job = this.#startManagedBashJob({
+				toolCallId,
 				command,
 				commandCwd,
 				timeoutMs,
@@ -2335,6 +2340,7 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 			const approvalPrompt = Promise.withResolvers<{ kind: "approval" }>();
 			const verdictHold = new VerdictHold();
 			const job = this.#startManagedBashJob({
+				toolCallId,
 				command,
 				commandCwd,
 				timeoutMs,

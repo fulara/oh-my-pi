@@ -999,6 +999,8 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 		const { agentId } = spawn;
 		const onWakeJob =
 			spawn.detached && agentId ? (update: WakeJobUpdate) => this.#wakeJobSinks.get(agentId)?.(update) : undefined;
+		const parentSessionId =
+			this.session.sessionManager?.getSessionId?.() ?? this.session.getSessionId?.() ?? undefined;
 		return new SpawnRun(
 			this.#permit,
 			run =>
@@ -1014,6 +1016,7 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 					spawn.detached ? run.onArtifactsRetained : undefined,
 					run.tools,
 					onWakeJob,
+					parentSessionId,
 				),
 			{ agentId, detached: spawn.detached },
 		);
@@ -1565,6 +1568,8 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 		// A queued job launches (or adopts) its run when it starts; until then
 		// its widget has no tool tap to read.
 		let spawnRun: SpawnRun | undefined = run;
+		const ownerSessionId =
+			this.session.sessionManager?.getSessionId?.() ?? this.session.getSessionId?.() ?? undefined;
 		const buildFollowUpHint = async (aborted: boolean): Promise<string> => {
 			// Isolated runs are parked without a reviver once the run ends
 			// (`finalizeSubagentLifecycle`), so "message it" would point the
@@ -1749,6 +1754,8 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 					progress,
 					intent: this.session.getToolCallIntent?.(toolCallId),
 				}),
+				ownerSessionId,
+				toolCallId,
 				onProgress: text => {
 					onUpdate?.({ content: [{ type: "text", text }], details: buildDetails() });
 				},
@@ -1924,6 +1931,7 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 		onArtifactsRetained?: (cleanup: () => Promise<void>) => void,
 		tools?: TextTap,
 		onWakeJob?: (update: WakeJobUpdate) => void,
+		parentSessionId = this.session.sessionManager?.getSessionId?.() ?? this.session.getSessionId?.() ?? undefined,
 	): Promise<AgentToolResult<TaskToolDetails>> {
 		const startTime = Date.now();
 		const assignment = spawnAssignment(params);
@@ -1932,6 +1940,7 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 		try {
 			const execution = await runStructuredSubagent({
 				session: this.session,
+				parentSessionId,
 				invocationKind: "task",
 				assignment,
 				context,

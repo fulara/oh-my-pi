@@ -404,6 +404,7 @@ import {
 } from "./async-job-delivery";
 import { type AsyncNotifyEntry, type AsyncNotifySource, buildAsyncNotifyBatchMessage } from "./async-notify";
 import { type BashExecuteOptions, BashRunner, type BashRunnerHost } from "./bash-runner";
+import { type IdleRecapHost, type RpcSessionRecapSnapshot, SessionRecapController } from "./session-recap";
 import {
 	checkpointStartedAtFromEntry,
 	completedRewindFromEntry,
@@ -1288,6 +1289,8 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	#settleCallbackFlushes = 0;
 	#commandMetadataChangedListeners: CommandMetadataChangedListener[] = [];
 	#sessionChangeCallbacks = new Set<() => void>();
+	#sessionTransitionListeners = new Set<(phase: "begin" | "end") => void>();
+	#idleRecaps?: SessionRecapController;
 	#observedSessionId: string | undefined;
 	readonly #sessionSkills: SessionSkills;
 	#unsubscribeSessionSkills?: () => void;
@@ -1644,6 +1647,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			resolve?.();
 			// Deliveries held while the transcript was swapped go to whichever session it settled on.
 			this.yieldQueue.requestIdleFlush();
+			this.#notifySessionTransition("end");
 			this.#emit({ type: "session_skills_updated", sessionSkills: this.getSessionSkillsState() });
 		},
 	};
@@ -4411,6 +4415,9 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 
 	async #admitSubmission<T>(work: () => Promise<T>): Promise<T> {
 		this.#admittedSubmissionCount++;
+		// Admission precedes image/vision and command preprocessing, where the
+		// journal and isStreaming can still describe the previous idle turn.
+		this.#idleRecaps?.invalidate();
 		try {
 			if (this.hasPendingDeferredExtensions) await this.loadDeferredExtensions();
 			return await this.#inLogContext(work);
@@ -4572,6 +4579,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 
 	/** Emit an event to all listeners */
 	#emit(event: AgentSessionEvent): void {
+		this.#idleRecaps?.handleEvent(event);
 		if (event.type === "agent_end") {
 			this.#emit({ type: "session_skills_updated", sessionSkills: this.getSessionSkillsState() });
 		}
@@ -4600,6 +4608,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	#emitRunState(state: "running" | "idle"): void {
 		if (state === "idle") this.#runStartedAt = undefined;
 		else this.#runStartedAt ??= Date.now();
+		if (state === "running") this.#idleRecaps?.invalidate();
 		for (const listener of this.#runStateListeners) {
 			try {
 				listener(state);
@@ -7246,6 +7255,34 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		}
 	}
 
+	/** Explicit host activation; SDK and nested AgentSessions never enable this implicitly. */
+	enableIdleRecaps(host: IdleRecapHost = {}): () => void {
+		this.#idleRecaps ??= new SessionRecapController(this);
+		return this.#idleRecaps.enable(host);
+	}
+
+	/** Persisted read only: constructing the passive owner does not arm a timer. */
+	getSessionRecap(): RpcSessionRecapSnapshot {
+		this.#idleRecaps ??= new SessionRecapController(this);
+		return this.#idleRecaps.read();
+	}
+
+	/** Outermost transition barriers, including same-ID changes and failed/cancelled adoption. */
+	subscribeSessionTransition(listener: (phase: "begin" | "end") => void): () => void {
+		this.#sessionTransitionListeners.add(listener);
+		return () => this.#sessionTransitionListeners.delete(listener);
+	}
+
+	#notifySessionTransition(phase: "begin" | "end"): void {
+		for (const listener of this.#sessionTransitionListeners) {
+			try {
+				listener(phase);
+			} catch (error) {
+				logger.warn("AgentSession transition listener threw", { error: String(error) });
+			}
+		}
+	}
+
 	/**
 	 * True while a session identity or transcript transition is still applying or rolling back, or is
 	 * requested and waiting for an earlier one to finish.
@@ -7274,6 +7311,8 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			const settled = Promise.withResolvers<void>();
 			this.#sessionTransitionSettled = settled.promise;
 			this.#resolveSessionTransition = settled.resolve;
+			this.#idleRecaps?.invalidate();
+			this.#notifySessionTransition("begin");
 		}
 		return this.#sessionTransitionScope;
 	}
@@ -7564,6 +7603,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		this.#isDisposed = true;
 		for (const dispose of this.#disposers.splice(0)) dispose();
 		if (this.#runActive) this.#closeRun();
+		this.#idleRecaps?.dispose();
 		this.#modelDiscoveryAbortController.abort();
 		this.#queuedMessageDrainBlocked = false;
 		this.#usagePreflightReadyForNextModelCall = false;
@@ -7912,6 +7952,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		this.#wakeStateListeners.clear();
 		this.#sessionChangeCallbacks.clear();
 		this.#secrets.dispose();
+		this.#sessionTransitionListeners.clear();
 
 		// Event handlers can reopen the append writer while they persist their
 		// terminal message; that pipeline has drained (or hit the deadline).
@@ -8899,16 +8940,19 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	}
 	/** Strip image content from the current branch and persist the rewrite. */
 	dropImages(): Promise<{ removed: number; tokensFreed: number }> {
+		this.#idleRecaps?.invalidate();
 		return this.#maintenance.dropImages();
 	}
 
 	/** Reduce stored context with the selected shake strategy. */
 	shake(mode: ShakeMode, opts: { config?: ShakeConfig; signal?: AbortSignal } = {}): Promise<ShakeResult> {
+		this.#idleRecaps?.invalidate();
 		return this.#inLogContext(() => this.#maintenance.shake(mode, opts));
 	}
 
 	/** Compact the active session history. */
 	compact(customInstructions?: string, options?: CompactOptions): Promise<CompactionResult> {
+		this.#idleRecaps?.invalidate();
 		return this.#inLogContext(() => this.#maintenance.compact(customInstructions, options));
 	}
 
@@ -8929,6 +8973,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		// history; a warm replay racing a slow summary would be paid for nothing.
 		// A streaming session owns a live run whose warming must survive.
 		if (!this.isStreaming && !this.isCompacting) this.#cacheWarmer?.cancel();
+		this.#idleRecaps?.invalidate();
 		await this.#inLogContext(() => this.#maintenance.runIdleCompaction());
 	}
 
@@ -14891,6 +14936,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	}
 
 	async #setModelWithProviderSessionReset(model: Model): Promise<void> {
+		this.#idleRecaps?.invalidate();
 		const currentModel = this.model;
 		const isChanging = !routedModelsAreEqual(currentModel, model);
 		if (currentModel) {
@@ -15186,6 +15232,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	 * @param options.onRecorded Receives the `bashExecution` message the run is recorded as, once it is persisted or queued; a throw is logged
 	 */
 	executeBash(command: string, onChunk?: (chunk: string) => void, options?: BashExecuteOptions): Promise<BashResult> {
+		this.#idleRecaps?.invalidate();
 		return this.#bash.executeBash(command, onChunk, options);
 	}
 
@@ -15226,6 +15273,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		onChunk?: (chunk: string) => void,
 		options?: PythonExecuteOptions,
 	): Promise<PythonResult> {
+		this.#idleRecaps?.invalidate();
 		return this.#eval.executePython(code, onChunk, options);
 	}
 
@@ -15237,6 +15285,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	 * Track Python work started outside AgentSession.executePython so dispose can await and abort it too.
 	 */
 	trackEvalExecution<T>(execution: Promise<T>, abortController: AbortController): Promise<T> {
+		this.#idleRecaps?.invalidate();
 		return this.#eval.trackExecution(execution, abortController);
 	}
 
