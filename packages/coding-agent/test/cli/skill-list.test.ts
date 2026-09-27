@@ -15,6 +15,7 @@ let directory: string;
 let originalAgentDir: string;
 
 beforeEach(async () => {
+	resetSettingsForTest();
 	originalAgentDir = getAgentDir();
 	tempHome = await fs.mkdtemp(path.join(os.tmpdir(), "omp-skill-list-home-"));
 	directory = path.join(tempHome, "project");
