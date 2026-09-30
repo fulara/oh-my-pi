@@ -124,6 +124,7 @@ import {
 } from "@oh-my-pi/pi-utils";
 import { writeArchive } from "@oh-my-pi/pi-utils/ar";
 import { flattenRichText, type RichText, type RichTextPart } from "@oh-my-pi/pi-wire";
+import { normalizePathForComparison } from "@oh-my-pi/pi-utils/dirs";
 import { frameDataBytesBudget, readerIncludesThinking } from "@oh-my-pi/snapcompact";
 import type { AdvisorConfig } from "../advisor/advisor-config-types";
 import {
@@ -7907,7 +7908,6 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		// to be open (hindsight-auto-retain.test.ts pins this).
 		this.setHindsightSessionState(undefined);
 		hindsightState?.dispose();
-
 
 		// A dispose triggered mid-turn (Ctrl-C / timeout / hard-killed subagent)
 		// only *signals* the agent loop via the earlier abort(); the loop and the
@@ -15909,11 +15909,13 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 				if (options?.preserveLocalCwd) {
 					this.sessionManager.setCwdWithoutRelocation(previousSessionState.cwd);
 				} else {
-					if (!options?.onCwdChange && path.resolve(recordedCwd) !== path.resolve(previousSessionState.cwd)) {
+					const previousCwd = normalizePathForComparison(previousSessionState.cwd);
+					const recordedCwdChanged = normalizePathForComparison(recordedCwd) !== previousCwd;
+					if (!options?.onCwdChange && recordedCwdChanged) {
 						throw SESSION_CWD_CHANGE_REJECTED;
 					}
 					if (options?.onCwdChange) {
-						if (path.resolve(newCwd) !== path.resolve(previousSessionState.cwd)) {
+						if (normalizePathForComparison(newCwd) !== previousCwd) {
 							cwdChangeTarget = newCwd;
 							if (!(await options.onCwdChange(newCwd, previousSessionState.cwd))) {
 								throw SESSION_CWD_CHANGE_REJECTED;
