@@ -12790,7 +12790,18 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		if (index < 0) return undefined;
 
 		const removed = selected[index];
-		this.agent.replaceQueue(queue, this.#withoutQueuedUserMessage(selected, index));
+		if (isPendingUserMessage(selected[index])) {
+			const pending = this.agent.getPendingMessages().find(item => item.message === selected[index]);
+			if (
+				!pending ||
+				this.agent.removePendingMessages([pending.id], isPendingUserMessage, isHiddenUserCompanion)[0]?.outcome !==
+					"removed"
+			) {
+				return undefined;
+			}
+		} else {
+			this.agent.replaceQueue(queue, this.#withoutQueuedUserMessage(selected, index));
+		}
 		this.#reconcileQueuedMessageDrain();
 		return toRestoredQueuedMessage(removed);
 	}

@@ -3173,6 +3173,7 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 						clientMessageId,
 						...(command.type === "prompt" ? { streamingBehavior: command.streamingBehavior } : {}),
 						onPromptAdmitted,
+						onQueuedMessageRemoved: receipt => promptResults.remove(ticket, receipt),
 					}),
 				results: promptResults,
 				onError: onPromptError(command.id, command.type),
