@@ -1443,6 +1443,8 @@ export class InteractiveMode implements InteractiveModeContext {
 		activity.isComposing = untrack(this.composer.text).trim() !== "";
 		activity.isReviewingPlan = this.#planReviewPick !== undefined;
 		target.enableIdleMaintenance({
+			// Main keeps the fork's source-pinned RPC/TUI recap owner; focused workers use upstream.
+			recaps: target !== this.session,
 			isBlocked: () =>
 				!activity.ready || activity.target !== target || activity.isComposing || activity.isReviewingPlan,
 			scheduledTurn: () => activity.scheduledTurn?.(target) === true,

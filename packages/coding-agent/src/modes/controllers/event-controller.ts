@@ -447,10 +447,7 @@ export class EventController {
 		const session = ctx.session;
 		this.#disableIdleRecaps = session?.enableIdleRecaps?.({
 			canGenerate: () => this.ctx.viewSession === session && !this.ctx.editor.getText().trim(),
-			onRecap: text => {
-				const recap = previewLine(text, TRUNCATE_LENGTHS.RECAP);
-				if (recap) this.ctx.showStatus(theme.fg("dim", theme.italic(`※ recap: ${recap}`)), { dim: false });
-			},
+			onRecap: text => this.presentIdleRecap(text),
 		});
 		this.#detachToolApprovalPreviewWaiter = session?.extensionRunner?.setToolApprovalPreviewWaiter(toolCallId =>
 			this.#waitForToolApprovalPreview(toolCallId),
@@ -2771,7 +2768,6 @@ export class EventController {
 	async #handleAutoCompactionStart(
 		event: Extract<AgentSessionEvent, { type: "auto_compaction_start" }>,
 	): Promise<void> {
-
 		this.composerPrediction.cancel();
 		if (!this.#terminalProgressActive) {
 			this.#setTerminalProgress(true);
@@ -2806,7 +2802,6 @@ export class EventController {
 	}
 
 	async #handleAutoCompactionEnd(event: Extract<AgentSessionEvent, { type: "auto_compaction_end" }>): Promise<void> {
-
 		if (this.#compactionOwnsProgress) {
 			this.#compactionOwnsProgress = false;
 			this.#setTerminalProgress(false);
@@ -3030,7 +3025,6 @@ export class EventController {
 	async #handleTodoAutoClear(_event: Extract<AgentSessionEvent, { type: "todo_auto_clear" }>): Promise<void> {
 		await this.ctx.reloadTodos();
 	}
-
 
 	sendErrorNotification(event: Extract<AgentSessionEvent, { type: "agent_end" }>): void {
 		// `AgentSession` defers and coalesces the wire-level `agent_end` while a
