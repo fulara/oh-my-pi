@@ -8020,6 +8020,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		// flight records nothing.
 		(this.editStore ??= new EditStore()).close();
 		for (const release of this.#retainedMemoryReleases) release();
+		this.#sessionSkills.releaseRetainedEntries();
 	}
 
 	/** Releases deferred TTSR deliveries discarded by a session reset. */
