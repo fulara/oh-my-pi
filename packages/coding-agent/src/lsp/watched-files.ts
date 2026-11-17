@@ -823,7 +823,8 @@ export class WatchedFilesForwarder {
 		recursive: boolean,
 		dir: string,
 		eventType: string,
-		filename: string | Buffer | null,
+		// Typed `| null`, but Bun also delivers `undefined` (seen while a watched directory is removed).
+		filename: string | Buffer | null | undefined,
 		known: boolean,
 	): void {
 		if (this.#closed || watch.closed) return;
