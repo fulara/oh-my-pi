@@ -4,7 +4,9 @@ import { Snowflake } from "@oh-my-pi/pi-utils";
 import { type HostRequestHandlers, registerHostRequest } from "./host-request";
 import { applyToolProxy } from "../../extensibility/tool-proxy";
 import { defaultLoadModeForToolName } from "../../tools/essential-tools";
+import { hostToolBackgroundError } from "./rpc-host-jobs";
 import type {
+	RpcHostToolBackground,
 	RpcHostToolCallRequest,
 	RpcHostToolCancelRequest,
 	RpcHostToolDefinition,
@@ -15,7 +17,11 @@ import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
 
 type RpcHostToolOutput = (frame: RpcHostToolCallRequest | RpcHostToolCancelRequest) => void;
 
+/** Registers the background job a host tool result asks for; throws when it cannot. */
+type RpcHostBackgroundStarter = (background: RpcHostToolBackground, toolCallId: string) => void;
+
 type PendingHostToolCall = HostRequestHandlers<AgentToolResult<unknown>> & {
+	toolCallId: string;
 	onUpdate?: AgentToolUpdateCallback<unknown>;
 };
 
@@ -76,11 +82,13 @@ class RpcHostToolAdapter<TParams extends TSchema = TSchema, TTheme extends Theme
 
 export class RpcHostToolBridge {
 	#output: RpcHostToolOutput;
+	#startBackground: RpcHostBackgroundStarter | undefined;
 	#pendingCalls = new Map<string, PendingHostToolCall>();
 	#closedError: Error | undefined;
 
-	constructor(output: RpcHostToolOutput) {
+	constructor(output: RpcHostToolOutput, startBackground?: RpcHostBackgroundStarter) {
 		this.#output = output;
+		this.#startBackground = startBackground;
 	}
 
 	setTools(tools: RpcHostToolDefinition[]): AgentTool[] {
@@ -101,6 +109,23 @@ export class RpcHostToolBridge {
 				.trim();
 			pending.reject(new Error(text || "Host tool execution failed"));
 			return true;
+		}
+		if (frame.background !== undefined) {
+			const invalid = hostToolBackgroundError(frame.background);
+			if (invalid !== undefined) {
+				pending.reject(new Error(invalid));
+				return true;
+			}
+			if (!this.#startBackground) {
+				pending.reject(new Error("Host background jobs are not supported here"));
+				return true;
+			}
+			try {
+				this.#startBackground(frame.background, pending.toolCallId);
+			} catch (error) {
+				pending.reject(error instanceof Error ? error : new Error(String(error)));
+				return true;
+			}
 		}
 		pending.resolve(frame.result);
 		return true;
@@ -131,7 +156,7 @@ export class RpcHostToolBridge {
 		const { id, promise } = registerHostRequest<AgentToolResult<unknown>, PendingHostToolCall>(
 			this.#pendingCalls,
 			signal,
-			handlers => ({ ...handlers, onUpdate }),
+			handlers => ({ ...handlers, onUpdate, toolCallId }),
 			targetId => {
 				this.#output({ type: "host_tool_cancel", id: Snowflake.next() as string, targetId });
 				return new Error(`Host tool "${definition.name}" was aborted`);
