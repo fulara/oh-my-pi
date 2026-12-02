@@ -5440,21 +5440,6 @@
 				},
 				"error": {
 					"$ref": "#/$defs/PromptError"
-				},
-				"removed": {
-					"type": "boolean"
-				},
-				"sessionId": {
-					"type": "string"
-				},
-				"generation": {
-					"type": "string"
-				},
-				"pendingMessageId": {
-					"type": "string"
-				},
-				"clientMessageId": {
-					"type": "string"
 				}
 			},
 			"required": [

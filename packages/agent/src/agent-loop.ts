@@ -2138,6 +2138,7 @@ async function prepareProviderCall(
 ): Promise<PreparedProviderCall> {
 	const model = config.getModel?.() ?? config.model;
 	let messages = context.messages;
+	if (config.transformMainContext) messages = config.transformMainContext(messages);
 	if (config.transformContext) {
 		messages = await config.transformContext(messages, signal);
 	}

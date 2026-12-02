@@ -1573,6 +1573,8 @@ export class UnitTable {
 	 * relaunched.
 	 */
 	async #adoptProc(request: OpenRequest, pid: number, existing: UnitEntry | undefined): Promise<UnitEntry> {
+		// Fura fork: an unverified live process keeps its board entry; nothing replaces it.
+		if (existing) this.#refuseUnverified(existing);
 		if (!SERVICE_NAME.test(request.key)) {
 			throw new Error("Service name must be 1-48 letters, numbers, dots, underscores, or hyphens");
 		}
@@ -2418,7 +2420,8 @@ export class UnitTable {
 		this.#transition(entry);
 		// Fura fork: stop only through the unit's own pinned handles; never a pid or group lookup.
 		const child = runtime.child;
-		if (runtime.pty) runtime.pty.kill();
+		// SIGTERM through the pinned PTY child; the KILL escalation below runs only past the timeout.
+		if (runtime.pty) runtime.pty.signal(os.constants.signals.SIGTERM);
 		else if (child?.signalable) await child.terminate(timeoutMs);
 		else if (child) {
 			this.#markUnverified(entry, "no pinned process identity to stop it with");

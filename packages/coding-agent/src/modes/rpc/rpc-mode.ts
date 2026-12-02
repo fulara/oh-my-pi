@@ -287,10 +287,7 @@ export type RpcSessionChangeResult =
 	| { type: "branch"; data: { text: string; images: ImageContent[]; cancelled: boolean } }
 	| { type: "fork"; data: { cancelled: boolean } };
 
-export type RpcSessionChangeSession = Pick<
-	AgentSession,
-	"newSession" | "switchSession" | "branch" | "fork" | "isStreaming" | "isCompacting"
->;
+export type RpcSessionChangeSession = Pick<AgentSession, "newSession" | "switchSession" | "branch" | "fork">;
 
 export type RpcSkillCommandSession = Pick<
 	AgentSession,
@@ -1011,8 +1008,6 @@ export async function handleRpcSessionChange(
 		}
 
 		case "branch": {
-			if (session.isStreaming) throw new Error("Cannot branch while a response is in progress");
-			if (session.isCompacting) throw new Error("Cannot branch while compaction is in progress");
 			const result = await session.branch(command.entryId);
 			if (!result.cancelled) subagentRegistry?.clear();
 			return {

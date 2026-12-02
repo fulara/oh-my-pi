@@ -29,35 +29,12 @@ const rejection = (promise: Promise<unknown>) =>
 		(error: unknown) => error,
 	);
 
-/** Polls real process state: SIGKILL is synchronous, but pidfd exit observation may settle on a later turn. */
-async function runningAfter(pid: number, ms: number): Promise<boolean> {
-	const deadline = Date.now() + ms;
-	let status = Process.fromPid(pid)?.status();
-	while (status === ProcessStatus.Running && Date.now() < deadline) {
-		await Bun.sleep(10);
-		status = Process.fromPid(pid)?.status();
-	}
-	return status === ProcessStatus.Running;
-}
-
 async function withTempDir(fn: (dir: string) => Promise<void>): Promise<void> {
 	const dir = await fs.mkdtemp(path.join(os.tmpdir(), "pi-utils-ptree-timeout-"));
 	try {
 		await fn(dir);
 	} finally {
 		await fs.rm(dir, { recursive: true, force: true });
-	}
-}
-
-/** Runs `fn`, then SIGKILLs whatever pid it reported, so orphaned fixtures never leak. */
-async function cleaningOrphan(fn: (report: (pid: number | undefined) => void) => Promise<void>): Promise<void> {
-	let orphanPid: number | undefined;
-	try {
-		await fn(pid => {
-			orphanPid = pid;
-		});
-	} finally {
-		if (orphanPid) Process.fromPid(orphanPid)?.killTree(9);
 	}
 }
 
@@ -363,42 +340,43 @@ ${createLinuxSubreaperScript()}
 		expect(await rejection(exec(["sh", "-c", "exit 3"]))).toBeInstanceOf(NonZeroExitError);
 	});
 
-	// The root exits at once but the background sleep inherits the pipe, so an EOF-based read would stall for the
-	// orphan's lifetime. A nonzero exit must key its grace on the raw process exit, not on normalization that awaits
+	// The root exits at once but its pinned holder inherits the pipe, so an EOF-based read would stall for the
+	// holder's lifetime. A nonzero exit must key its grace on the raw process exit, not on normalization that awaits
 	// the stderr drain.
+	// Fura fork: the pipe holder is pinned before the root exits and cleaned up by identity, never by a reopened PID.
 	it.skipIf(onWindows).each([
-		["stdout", "sleep 30 & echo $!", 0],
-		["stderr", "sleep 30 >&2 & echo $!", 0],
-		["stderr through a nonzero exit", "sleep 30 >&2 & echo $!; exit 1", 1],
-	])("completes when an orphan holds %s past the root's exit", async (_name, script, exitCode) => {
-		await cleaningOrphan(async report => {
-			const start = performance.now();
-			const result = await exec(["sh", "-c", script], { timeout: 1_000, allowNonZero: true, allowAbort: true });
-			report(Number.parseInt(result.stdout.trim(), 10));
-			expect(result.stdout).toMatch(/^\d+\n$/);
-			expect(result.exitCode).toBe(exitCode);
-			expect(performance.now() - start).toBeLessThan(5_000);
-		});
+		["stdout", "stdout", "token", 0],
+		["stderr", "stderr", "token2", 0],
+		["stderr through a nonzero exit", "stderr", "nonzero", 1],
+	] as const)("completes when an orphan holds %s past the root's exit", async (_name, pipe, output, exitCode) => {
+		await using fixture = await spawnPipeHolder({ timeout: 1_000, pipe, output, exitCode });
+		const start = performance.now();
+		const result = await fixture.child.wait({ allowNonZero: true, allowAbort: true });
+		expect(result.exitCode).toBe(exitCode);
+		expect(result[pipe]).toBe(output);
+		expect(performance.now() - start).toBeLessThan(5_000);
 	});
 
 	it.skipIf(onWindows)("applies the deadline when the root exited before the timeout was attached", async () => {
 		// Under load Bun can reap the root before spawn() returns, so attachTimeout() sees `proc.killed`; the orphan
 		// still holds stdout and only the deadline's cutoff ends the read.
-		const proc = Bun.spawn(["sh", "-c", "sleep 30 & echo token $!"], {
+		// Fura fork: the orphan is its own watchdog — it outlives the 250 ms deadline, then exits by itself, so the
+		// test never signals a PID it can no longer prove it owns.
+		const proc = Bun.spawn(["sh", "-c", "sleep 3 & echo token"], {
 			stdin: "ignore",
 			stdout: "pipe",
 			stderr: "pipe",
 		});
 		await proc.exited;
 		expect(proc.killed).toBe(true);
-		await cleaningOrphan(async report => {
-			const child = new ChildProcess(proc, false);
-			child.attachTimeout(250);
-			const text = await child.nothrow().text();
-			const match = /^token (\d+)$/.exec(text.trim());
-			report(match ? Number.parseInt(match[1], 10) : undefined);
-			expect(match, `stdout was: ${text}`).not.toBeNull();
-		});
+		const child = new ChildProcess(proc, false);
+		child.attachTimeout(250);
+		const start = performance.now();
+		const text = await child.nothrow().text();
+		expect(text.trim()).toBe("token");
+		expect(performance.now() - start, "only the deadline, not the orphan's exit, may end the read").toBeLessThan(
+			2_000,
+		);
 	});
 
 	// Fura fork: the deadline must not kill the unproven detached group; the owned holder is cleaned up by identity.
@@ -436,27 +414,40 @@ describe.skipIf(notLinux)("ptree subreaper stop", () => {
 		async (_name, stop) => {
 			// An ignored SIGTERM disposition survives exec: only the stop's SIGKILL ends them, and only while the
 			// subreaper still holds the orphaned child.
-			await withTempDir(dir =>
-				cleaningOrphan(async report => {
-					const pidFile = path.join(dir, "pid");
-					const controller = new AbortController();
-					const child = spawn(["/bin/sh", "-c", `trap "" TERM; sleep 3600 & echo $! > '${pidFile}'; wait`], {
-						subreaper: true,
-						signal: controller.signal,
-					});
-					const outcome = child.wait().then(
-						() => new Error("run finished without the stop"),
-						(error: unknown) => error,
-					);
-					const orphanPid = await readPid(pidFile);
-					report(orphanPid);
+			await withTempDir(async dir => {
+				const pidFile = path.join(dir, "pid");
+				const controller = new AbortController();
+				const child = spawn(["/bin/sh", "-c", `trap "" TERM; sleep 3600 & echo $$ $! > '${pidFile}'; wait`], {
+					subreaper: true,
+					signal: controller.signal,
+				});
+				const outcome = child.wait().then(
+					() => new Error("run finished without the stop"),
+					(error: unknown) => error,
+				);
+				let orphan: Process | null = null;
+				try {
+					await readPid(pidFile);
+					// Fura fork: pin the command and its descendant while the command still waits on it, verifying
+					// parentage; the stop's effect and cleanup go through these pinned handles, never a reopened PID.
+					const [commandPid, orphanPid] = (await Bun.file(pidFile).text()).trim().split(" ").map(Number);
+					const command = Process.fromPid(commandPid);
+					const candidate = Process.fromPid(orphanPid);
+					if (command?.ppid !== child.pid || candidate?.ppid !== commandPid) {
+						throw new Error("Cannot establish ownership of the subreaper's descendant");
+					}
+					orphan = candidate;
 					const stoppedAt = Date.now();
 					stop(child, controller);
 					expect(await outcome).toBeInstanceOf(AbortError);
-					expect(await runningAfter(orphanPid, 2_000)).toBe(false);
+					expect(await orphan.waitForExit({ timeoutMs: 2_000 })).toBe(true);
 					expect(Date.now() - stoppedAt).toBeLessThan(10_000);
-				}),
-			);
+				} finally {
+					controller.abort();
+					await outcome;
+					await orphan?.terminate({ group: false, gracefulMs: -1 });
+				}
+			});
 		},
 		30_000,
 	);

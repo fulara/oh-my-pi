@@ -18,7 +18,7 @@ the patch is dropped or upstream supersedes it.
   - session activity and persisted idle recaps (`get_activity`, `get_activity_detail`,
     `get_session_recap`; `--no-recap` suppresses generation for an `rpc-ui` host);
   - host background jobs (`host_tool_result.background`, `host_job_settle`, `host_job_cancel`);
-  - `set_active_tools`; lossless `branch` payloads (images, per-prompt image counts);
+  - `set_active_tools`; per-prompt image counts for branching;
   - optional `clientMessageId` on `prompt`/`steer`/`follow_up`, kept through queues, skill expansion
     and persisted history;
   - `get_state.cwd`: the directory the session actually runs in.
@@ -38,12 +38,17 @@ the patch is dropped or upstream supersedes it.
     `PtySession.signal`/`kill`, detached and adopted units through a pinned handle; the store keeps
     the exact `Process.identity()` and a process is re-adopted or stopped after a daemon restart
     only on an exact match, otherwise it stays on the board as `failed` and is never signalled;
-  - MCP stdio servers stop through their pinned identity;
-  - supervised launch refuses a native addon without the process-identity API.
+  - MCP stdio servers stop through their pinned identity.
+- Stopping a PTY daemon unit sends SIGTERM through its pinned child and escalates to KILL only past
+  the stop timeout; adopting a pid under the name of an unverified unit is refused.
+- A disasm worker whose identity cannot be verified after a daemon restart keeps its database lock
+  for the daemon's lifetime.
+- The RPC `branch` command returns the selected images with the text.
 
 ## agent
 
-- `Agent.addContextTransform` registers a synchronous main-request transform (session skills).
+- `Agent.addContextTransform` registers a synchronous transform applied to main requests only, never to
+  live-steering batches (session skills; loop hook `transformMainContext`).
 
 ## ai
 
@@ -55,7 +60,8 @@ the patch is dropped or upstream supersedes it.
 - PTY runs pin the child at spawn (before `onStart`) and at adoption; kills and
   `PtySession.signal(signal)` go only through that identity, never the terminal's foreground group.
 - Process-tree termination protects Unix host ancestors and their groups and revalidates pinned
-  group ownership before escalation.
+  group ownership before escalation. The ancestor walk ends at parent 0 (containers) and at an
+  ancestor owned by another user (protected with its group), instead of refusing every kill.
 
 ## utils
 

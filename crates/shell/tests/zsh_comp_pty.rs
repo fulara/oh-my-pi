@@ -35,8 +35,8 @@ use pty_support::{Pty, Screen, Spawn, TIMEOUT};
 const KEY: Duration = Duration::from_millis(60);
 /// Bound of the startup and the rc file (obash's `compinit`).
 const STARTUP: Duration = Duration::from_secs(60);
-/// Bound of one step.
-const STEP: Duration = Duration::from_secs(120);
+/// Bound of one step's output settling.
+const STEP: Duration = Duration::from_secs(30);
 
 /// The fixture every case starts from (after `fpath`).
 const FIXTURE: &str = "PS1='%# '
@@ -69,10 +69,10 @@ fn snapshot_path(name: &str) -> PathBuf {
 	PathBuf::from(format!("tests/fixtures/zsh_comp_pty/{name}.txt"))
 }
 
-/// Type `keys` and wait until the shell has handled them.
+/// Type `keys` and wait for the output to settle.
 fn step(pty: &mut Pty, keys: &str) -> io::Result<()> {
 	pty.type_keys(keys, KEY)?;
-	pty.zle_sync(STEP)
+	pty.settle(quiet(), STEP)
 }
 
 /// Run the case on the shell under test; the record of its steps, and the
@@ -92,20 +92,19 @@ fn record(
 		rcfile.push_str("autoload -U compinit; compinit -u -D\n");
 	}
 	rcfile.push_str(rc);
-	// `READY` also says the sync FIFO is open.
-	let _ = write!(rcfile, "\n. ~/{ZLE_SYNC_SCRIPT}\nprint -r -- RE''ADY\n");
+	rcfile.push_str("\nprint -r -- RE''ADY\n");
 	let mut pty = shell()
 		.args(["-f", "-i"])
 		.env("PS1", "%# ")
 		.env("LC_ALL", "en_US.UTF-8")
 		.rc_file(".zshrc", rcfile)
-		.zle_sync()
 		.size(24, 80)
 		.spawn()?;
-	pty.wait_raw(STARTUP)?;
+	pty.read_until("%", STARTUP)?;
+	pty.settle(quiet(), STARTUP)?;
 	pty.type_keys(". ~/.zshrc\r", Duration::from_millis(20))?;
 	pty.read_until("READY", STARTUP)?;
-	pty.zle_sync(STARTUP)?;
+	pty.settle(quiet(), STARTUP)?;
 	// A clean screen for the case itself.
 	step(&mut pty, "\x0c")?;
 	let mut text = String::new();

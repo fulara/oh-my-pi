@@ -5554,14 +5554,9 @@ type PromptResultEvent struct {
 	AgentInvoked bool         `json:"agentInvoked"`
 	Status       PromptStatus `json:"status"`
 	// Nothing will wake the session again; when false a `session_settled` follows once background work drains.
-	SessionSettled   bool         `json:"sessionSettled"`
-	ID               *string      `json:"id,omitempty"`
-	Error            *PromptError `json:"error,omitempty"`
-	Removed          *bool        `json:"removed,omitempty"`
-	SessionID        *string      `json:"sessionId,omitempty"`
-	Generation       *string      `json:"generation,omitempty"`
-	PendingMessageID *string      `json:"pendingMessageId,omitempty"`
-	ClientMessageID  *string      `json:"clientMessageId,omitempty"`
+	SessionSettled bool         `json:"sessionSettled"`
+	ID             *string      `json:"id,omitempty"`
+	Error          *PromptError `json:"error,omitempty"`
 }
 
 func (v *PromptResultEvent) UnmarshalJSON(data []byte) error {
@@ -5577,11 +5572,6 @@ func (v *PromptResultEvent) decodeFrom(raw map[string]json.RawMessage) error {
 	d.required("sessionSettled", &out.SessionSettled)
 	d.optional("id", &out.ID)
 	d.optional("error", &out.Error)
-	d.optional("removed", &out.Removed)
-	d.optional("sessionId", &out.SessionID)
-	d.optional("generation", &out.Generation)
-	d.optional("pendingMessageId", &out.PendingMessageID)
-	d.optional("clientMessageId", &out.ClientMessageID)
 	if d.err != nil {
 		return d.err
 	}

@@ -1059,7 +1059,7 @@ export class Agent {
 		return () => this.#beforeModelCallHooks.delete(registration);
 	}
 
-	/** Register a synchronous main-request transform before the configured async transform. */
+	/** Register a synchronous main-request transform (never a live-steering batch) before the configured async transform. */
 	addContextTransform(transform: (messages: AgentMessage[]) => AgentMessage[]): () => void {
 		const registration = (messages: AgentMessage[]) => transform(messages);
 		this.#contextTransforms.add(registration);
@@ -2103,9 +2103,10 @@ export class Agent {
 			convertToLlm: this.#convertToLlm,
 			transformProviderContext: this.#transformProviderContext,
 			sentToolDefinitions: this.#sentToolDefinitions,
-			transformContext: async (messages, signal) => {
+			transformContext: this.#transformContext,
+			transformMainContext: messages => {
 				for (const transform of this.#contextTransforms) messages = transform(messages);
-				return this.#transformContext ? this.#transformContext(messages, signal) : messages;
+				return messages;
 			},
 			onPayload: this.#onPayload,
 			onResponse: this.#onResponse,

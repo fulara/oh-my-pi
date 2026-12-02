@@ -44,11 +44,6 @@ export const frameDefs = {
 			agentInvoked: "boolean",
 			status: "PromptStatus",
 			"error?": "PromptError",
-			"removed?": "boolean",
-			"sessionId?": "string",
-			"generation?": "string",
-			"pendingMessageId?": "string",
-			"clientMessageId?": "string",
 			sessionSettled: doc(
 				"boolean",
 				"Nothing will wake the session again; when false a `session_settled` follows once background work drains.",

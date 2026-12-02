@@ -4624,16 +4624,6 @@ pub struct PromptResultEvent {
 	pub id: Option<String>,
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub error: Option<PromptError>,
-	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub removed: Option<bool>,
-	#[serde(rename = "sessionId", default, skip_serializing_if = "Option::is_none")]
-	pub session_id: Option<String>,
-	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub generation: Option<String>,
-	#[serde(rename = "pendingMessageId", default, skip_serializing_if = "Option::is_none")]
-	pub pending_message_id: Option<String>,
-	#[serde(rename = "clientMessageId", default, skip_serializing_if = "Option::is_none")]
-	pub client_message_id: Option<String>,
 }
 
 /// The session went quiet: the last run yielded and no background work can wake it.

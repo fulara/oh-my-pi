@@ -40,6 +40,8 @@ const OPEN_FAILED_LINGER_MS = 10_000;
 const FLUSH_TIMEOUT_MS = 120_000;
 const DEFAULT_IDLE_CLOSE_MS = 900_000;
 const DEFAULT_MAX_OPEN = 4;
+/** Fura fork: locks held for live workers whose identity cannot be verified; a dropped handle would release on GC. */
+const unverifiedWorkerLocks = new Set<FileLockHandle>();
 
 /**
  * Set once the daemon is stopping or re-exec'ing: its snapshots are taken, so dropped tunnels
@@ -484,6 +486,7 @@ export const disasmModule: DaemonModule = {
 					id: loc.id,
 					pid,
 				});
+				unverifiedWorkerLocks.add(lock);
 				return undefined;
 			}
 			// The worker exited meanwhile (or its pid was reused): clean up what it left behind.

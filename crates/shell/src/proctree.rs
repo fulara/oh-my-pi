@@ -1080,7 +1080,24 @@ fn host_protection() -> Option<HostProtection> {
 				protection.groups.insert(init_group);
 				return Some(protection);
 			}
-			let parent = Process::from_pid(parent_pid)?;
+			if parent_pid == 0 {
+				// A container's init or a namespaced shell reports parent 0:
+				// nothing above is visible or signalable from here.
+				return (process.ppid() == Some(0)).then_some(protection);
+			}
+			let Some(parent) = Process::from_pid(parent_pid) else {
+				// An ancestor owned by another user (macOS root `login`/`sshd`)
+				// cannot be read, nor signalled by this host. Protect it and its
+				// group, and end the walk there. SAFETY: getpgid reads scalar
+				// metadata; the parent link is revalidated below.
+				let parent_group = unsafe { libc::getpgid(parent_pid) };
+				if parent_group < 0 || process.ppid() != Some(parent_pid) {
+					return None;
+				}
+				protection.pids.insert(parent_pid);
+				protection.groups.insert(parent_group);
+				return Some(protection);
+			};
 			if process.ppid() != Some(parent.pid()) || parent.status() != ProcessStatus::Running {
 				return None;
 			}

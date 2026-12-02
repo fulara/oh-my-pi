@@ -1301,11 +1301,6 @@ export interface PromptResultEvent {
 	sessionSettled: boolean;
 	id?: string;
 	error?: PromptError;
-	removed?: boolean;
-	sessionId?: string;
-	generation?: string;
-	pendingMessageId?: string;
-	clientMessageId?: string;
 }
 
 /** The session went quiet: the last run yielded and no background work can wake it. */

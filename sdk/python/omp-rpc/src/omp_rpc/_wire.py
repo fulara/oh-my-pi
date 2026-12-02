@@ -1533,11 +1533,6 @@ class PromptResultEvent:
     """Nothing will wake the session again; when false a `session_settled` follows once background work drains."""
     id: str | None = None
     error: PromptError | None = None
-    removed: bool | None = None
-    session_id: str | None = None
-    generation: str | None = None
-    pending_message_id: str | None = None
-    client_message_id: str | None = None
 
 
 @dataclass(slots=True, frozen=True, kw_only=True)
@@ -3323,11 +3318,6 @@ def parse_prompt_result_event(value: object, path: str = "PromptResultEvent") ->
         session_settled=required(payload, "sessionSettled", decode_bool, path),
         id=optional(payload, "id", decode_str, path),
         error=optional(payload, "error", parse_prompt_error, path),
-        removed=optional(payload, "removed", decode_bool, path),
-        session_id=optional(payload, "sessionId", decode_str, path),
-        generation=optional(payload, "generation", decode_str, path),
-        pending_message_id=optional(payload, "pendingMessageId", decode_str, path),
-        client_message_id=optional(payload, "clientMessageId", decode_str, path),
     )
 
 

@@ -41,7 +41,8 @@ it("overlaps registry refresh with session-file opening and session setup", asyn
 			agent: { state: { systemPrompt: ["test"] } },
 			model: undefined,
 			extensionRunner: undefined,
-			sessionManager: { appendSessionInit: () => {} },
+			// Fura fork: subagent lifecycle frames carry the child session id.
+			sessionManager: { appendSessionInit: () => {}, getSessionId: () => "test-session" },
 			getActiveToolNames: () => ["yield"],
 			getEnabledToolNames: () => ["yield"],
 			subscribe: (listener: (event: AgentSessionEvent) => void) => {
