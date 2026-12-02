@@ -230,28 +230,6 @@
 				"clientOmit": []
 			},
 			{
-				"name": "get_pending_messages",
-				"doc": "Read removable pending inputs.",
-				"params": "GetPendingMessagesParams",
-				"result": "PendingMessagesSnapshot",
-				"nullable": false,
-				"unwrap": null,
-				"timeoutMs": null,
-				"completion": null,
-				"clientOmit": []
-			},
-			{
-				"name": "remove_pending_messages",
-				"doc": "Remove identified pending inputs from the specified generation.",
-				"params": "RemovePendingMessagesParams",
-				"result": "PendingMessagesRemoval",
-				"nullable": false,
-				"unwrap": null,
-				"timeoutMs": null,
-				"completion": null,
-				"clientOmit": []
-			},
-			{
 				"name": "get_session_recap",
 				"doc": "Read the persisted session recap.",
 				"params": "GetSessionRecapParams",
@@ -2751,109 +2729,6 @@
 				"text",
 				"truncated",
 				"observedAt"
-			]
-		},
-		"PendingMessage": {
-			"type": "object",
-			"properties": {
-				"id": {
-					"type": "string"
-				},
-				"queue": {
-					"$ref": "#/$defs/QueuedMessageQueue"
-				},
-				"state": {
-					"enum": [
-						"queued",
-						"claimed"
-					],
-					"type": "string"
-				},
-				"removable": {
-					"type": "boolean"
-				},
-				"text": {
-					"type": "string"
-				},
-				"images": {
-					"type": "array",
-					"items": {
-						"$ref": "#/$defs/ImageContent"
-					}
-				},
-				"clientMessageId": {
-					"type": "string"
-				}
-			},
-			"required": [
-				"id",
-				"queue",
-				"state",
-				"removable",
-				"text"
-			]
-		},
-		"PendingMessagesSnapshot": {
-			"type": "object",
-			"properties": {
-				"sessionId": {
-					"type": "string"
-				},
-				"generation": {
-					"type": "string"
-				},
-				"items": {
-					"type": "array",
-					"items": {
-						"$ref": "#/$defs/PendingMessage"
-					}
-				}
-			},
-			"required": [
-				"sessionId",
-				"generation",
-				"items"
-			]
-		},
-		"PendingMessageRemovalResult": {
-			"type": "object",
-			"properties": {
-				"id": {
-					"type": "string"
-				},
-				"outcome": {
-					"enum": [
-						"removed",
-						"tooLate",
-						"notFound"
-					],
-					"type": "string"
-				},
-				"clientMessageId": {
-					"type": "string"
-				}
-			},
-			"required": [
-				"id",
-				"outcome"
-			]
-		},
-		"PendingMessagesRemoval": {
-			"type": "object",
-			"properties": {
-				"snapshot": {
-					"$ref": "#/$defs/PendingMessagesSnapshot"
-				},
-				"results": {
-					"type": "array",
-					"items": {
-						"$ref": "#/$defs/PendingMessageRemovalResult"
-					}
-				}
-			},
-			"required": [
-				"snapshot",
-				"results"
 			]
 		},
 		"SessionRecap": {
@@ -7668,39 +7543,6 @@
 				"generation",
 				"kind",
 				"activityId"
-			]
-		},
-		"GetPendingMessagesParams": {
-			"type": "object",
-			"properties": {
-				"sessionId": {
-					"type": "string"
-				}
-			},
-			"required": [
-				"sessionId"
-			]
-		},
-		"RemovePendingMessagesParams": {
-			"type": "object",
-			"properties": {
-				"sessionId": {
-					"type": "string"
-				},
-				"generation": {
-					"type": "string"
-				},
-				"ids": {
-					"type": "array",
-					"items": {
-						"type": "string"
-					}
-				}
-			},
-			"required": [
-				"sessionId",
-				"generation",
-				"ids"
 			]
 		},
 		"GetSessionRecapParams": {

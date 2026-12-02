@@ -1,5 +1,5 @@
-import type { UnitSnapshot } from "@oh-my-pi/pi-tui/tools/daemon";
-import { truncateTail } from "@oh-my-pi/pi-tui/tools/streaming-output";
+import type { UnitSnapshot } from "../../daemon/daemon-types";
+import { truncateTail } from "../../tools/streaming-output";
 import { sanitizeText } from "@oh-my-pi/pi-utils";
 import { type AsyncJob, AsyncJobManager, type AsyncJobManagerApi } from "../../async/job-manager";
 import { inspectSessionServiceLogs, inspectSessionServices } from "../../launch/services";

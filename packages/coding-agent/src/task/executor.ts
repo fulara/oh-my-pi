@@ -5900,7 +5900,6 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
 				id,
 				detached: options.detached,
 				sessionFile: subtaskSessionFile,
-				parentSessionId: options.parentSessionId,
 				sessionId: session.sessionManager.getSessionId(),
 				index,
 			});

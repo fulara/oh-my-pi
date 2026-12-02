@@ -153,18 +153,6 @@ export const rpcCommands: readonly RpcCommandSpec[] = [
 		result: "SessionActivityDetail",
 	},
 	{
-		name: "get_pending_messages",
-		doc: "Read removable pending inputs.",
-		params: { sessionId: "string" },
-		result: "PendingMessagesSnapshot",
-	},
-	{
-		name: "remove_pending_messages",
-		doc: "Remove identified pending inputs from the specified generation.",
-		params: { sessionId: "string", generation: "string", ids: "string[]" },
-		result: "PendingMessagesRemoval",
-	},
-	{
 		name: "get_session_recap",
 		doc: "Read the persisted session recap.",
 		params: { sessionId: "string" },

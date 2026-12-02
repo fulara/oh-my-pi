@@ -3,7 +3,7 @@ import type { AssistantMessage, ImageContent } from "@oh-my-pi/pi-ai";
 import * as AIError from "@oh-my-pi/pi-ai/error";
 import { getStreamingPartialJson } from "@oh-my-pi/pi-ai/utils/block-symbols";
 import { extractProviderRetryHint } from "@oh-my-pi/pi-ai/utils/retry-after";
-import { batch, isSettled, type Signal, signal } from "@oh-my-pi/pi-tui";
+import { batch, isSettled, type Signal, signal, untrack } from "@oh-my-pi/pi-tui";
 import { notifyTerminal } from "@oh-my-pi/pi-tui/driver/session";
 import { formatDuration, isRecord, logger, sanitizeText } from "@oh-my-pi/pi-utils";
 import { INTENT_FIELD, toolIntentLabel } from "@oh-my-pi/pi-wire";
@@ -446,7 +446,7 @@ export class EventController {
 		// partial contexts (tests, minimal embeddings) by wiring null.
 		const session = ctx.session;
 		this.#disableIdleRecaps = session?.enableIdleRecaps?.({
-			canGenerate: () => this.ctx.viewSession === session && !this.ctx.editor.getText().trim(),
+			canGenerate: () => this.ctx.viewSession === session && !untrack(this.ctx.composer.text).trim(),
 			onRecap: text => this.presentIdleRecap(text),
 		});
 		this.#detachToolApprovalPreviewWaiter = session?.extensionRunner?.setToolApprovalPreviewWaiter(toolCallId =>
@@ -537,8 +537,7 @@ export class EventController {
 				this.ctx.showActiveModelNotice();
 			},
 			session_skills_updated: async () => {
-				this.ctx.statusLine.invalidate();
-				this.ctx.ui.requestRender();
+				this.ctx.statusLine.refresh();
 			},
 			// Header rebuild is owned by InteractiveMode's own session
 			// subscription (mirrors model_changed); nothing to do here.

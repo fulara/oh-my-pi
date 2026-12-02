@@ -581,7 +581,6 @@ import {
 	copySessionArtifacts,
 	type DetachedBranchSnapshot,
 	extractSessionInit,
-	type PersistedSessionInit,
 	SessionManager,
 } from "./session-manager";
 import {
@@ -10456,6 +10455,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 
 			await this.#queueCustomMessage(message, streamingBehavior, {
 				queueChipText: options?.queueChipText,
+				prependMessages: queuedNotices,
 				onPromptAdmitted: onPromptQueuedAdmitted,
 				onPromptQueued: options?.onPromptQueued,
 			});
@@ -12795,18 +12795,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		if (index < 0) return undefined;
 
 		const removed = selected[index];
-		if (isPendingUserMessage(selected[index])) {
-			const pending = this.agent.getPendingMessages().find(item => item.message === selected[index]);
-			if (
-				!pending ||
-				this.agent.removePendingMessages([pending.id], isPendingUserMessage, isHiddenUserCompanion)[0]?.outcome !==
-					"removed"
-			) {
-				return undefined;
-			}
-		} else {
-			this.agent.replaceQueue(queue, this.#withoutQueuedUserMessage(selected, index));
-		}
+		this.agent.replaceQueue(queue, this.#withoutQueuedUserMessage(selected, index));
 		this.#reconcileQueuedMessageDrain();
 		return toRestoredQueuedMessage(removed);
 	}
@@ -16055,7 +16044,9 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 					}
 				}
 
-				const hasThinkingEntry = this.sessionManager.getBranch().some(entry => entry.type === "thinking_level_change");
+				const hasThinkingEntry = this.sessionManager
+					.getBranch()
+					.some(entry => entry.type === "thinking_level_change");
 				const hasServiceTierEntry = this.sessionManager
 					.getBranch()
 					.some(entry => entry.type === "service_tier_change");
@@ -16184,7 +16175,11 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 					this.agent.setModel(previousModel);
 					modelRolledBack = !routedModelsAreEqual(rolledBackModel, previousModel);
 				}
-				this.#models.restoreThinkingSnapshot(previousThinkingLevel, previousAutoThinking, previousAutoResolvedLevel);
+				this.#models.restoreThinkingSnapshot(
+					previousThinkingLevel,
+					previousAutoThinking,
+					previousAutoResolvedLevel,
+				);
 				this.#models.restoreServiceTiers(previousServiceTierByFamily);
 				if (modelRolledBack) {
 					this.#emit({ type: "model_changed" });

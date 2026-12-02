@@ -2236,51 +2236,6 @@ func (v *SubagentStatus) UnmarshalJSON(data []byte) error {
 	return unknownValue("SubagentStatus", s)
 }
 
-type PlanModeState struct {
-	Enabled      bool                   `json:"enabled"`
-	PlanFilePath string                 `json:"planFilePath"`
-	Workflow     *PlanModeStateWorkflow `json:"workflow,omitempty"`
-	Reentry      *bool                  `json:"reentry,omitempty"`
-}
-
-func (v *PlanModeState) UnmarshalJSON(data []byte) error {
-	return decodeWith(data, "PlanModeState", v.decodeFrom)
-}
-
-func (v *PlanModeState) decodeFrom(raw map[string]json.RawMessage) error {
-	var out PlanModeState
-	d := fieldDecoder{raw: raw, owner: "PlanModeState"}
-	d.required("enabled", &out.Enabled)
-	d.required("planFilePath", &out.PlanFilePath)
-	d.optional("workflow", &out.Workflow)
-	d.optional("reentry", &out.Reentry)
-	if d.err != nil {
-		return d.err
-	}
-	*v = out
-	return nil
-}
-
-type PlanModeStateWorkflow string
-
-const (
-	PlanModeStateWorkflowParallel  PlanModeStateWorkflow = "parallel"
-	PlanModeStateWorkflowIterative PlanModeStateWorkflow = "iterative"
-)
-
-func (v *PlanModeStateWorkflow) UnmarshalJSON(data []byte) error {
-	s, err := decodeString(data, "PlanModeStateWorkflow")
-	if err != nil {
-		return err
-	}
-	switch value := PlanModeStateWorkflow(s); value {
-	case PlanModeStateWorkflowParallel, PlanModeStateWorkflowIterative:
-		*v = value
-		return nil
-	}
-	return unknownValue("PlanModeStateWorkflow", s)
-}
-
 type ActivityKind string
 
 const (
@@ -2463,145 +2418,6 @@ func (v *SessionActivityDetail) decodeFrom(raw map[string]json.RawMessage) error
 	d.required("text", &out.Text)
 	d.required("truncated", &out.Truncated)
 	d.required("observedAt", &out.ObservedAt)
-	if d.err != nil {
-		return d.err
-	}
-	*v = out
-	return nil
-}
-
-type PendingMessage struct {
-	ID              string              `json:"id"`
-	Queue           QueuedMessageQueue  `json:"queue"`
-	State           PendingMessageState `json:"state"`
-	Removable       bool                `json:"removable"`
-	Text            string              `json:"text"`
-	Images          []ImageContent      `json:"images,omitempty"`
-	ClientMessageID *string             `json:"clientMessageId,omitempty"`
-}
-
-func (v *PendingMessage) UnmarshalJSON(data []byte) error {
-	return decodeWith(data, "PendingMessage", v.decodeFrom)
-}
-
-func (v *PendingMessage) decodeFrom(raw map[string]json.RawMessage) error {
-	var out PendingMessage
-	d := fieldDecoder{raw: raw, owner: "PendingMessage"}
-	d.required("id", &out.ID)
-	d.required("queue", &out.Queue)
-	d.required("state", &out.State)
-	d.required("removable", &out.Removable)
-	d.required("text", &out.Text)
-	d.optional("images", &out.Images)
-	d.optional("clientMessageId", &out.ClientMessageID)
-	if d.err != nil {
-		return d.err
-	}
-	*v = out
-	return nil
-}
-
-type PendingMessageState string
-
-const (
-	PendingMessageStateQueued  PendingMessageState = "queued"
-	PendingMessageStateClaimed PendingMessageState = "claimed"
-)
-
-func (v *PendingMessageState) UnmarshalJSON(data []byte) error {
-	s, err := decodeString(data, "PendingMessageState")
-	if err != nil {
-		return err
-	}
-	switch value := PendingMessageState(s); value {
-	case PendingMessageStateQueued, PendingMessageStateClaimed:
-		*v = value
-		return nil
-	}
-	return unknownValue("PendingMessageState", s)
-}
-
-type PendingMessagesSnapshot struct {
-	SessionID  string           `json:"sessionId"`
-	Generation string           `json:"generation"`
-	Items      []PendingMessage `json:"items"`
-}
-
-func (v *PendingMessagesSnapshot) UnmarshalJSON(data []byte) error {
-	return decodeWith(data, "PendingMessagesSnapshot", v.decodeFrom)
-}
-
-func (v *PendingMessagesSnapshot) decodeFrom(raw map[string]json.RawMessage) error {
-	var out PendingMessagesSnapshot
-	d := fieldDecoder{raw: raw, owner: "PendingMessagesSnapshot"}
-	d.required("sessionId", &out.SessionID)
-	d.required("generation", &out.Generation)
-	d.required("items", &out.Items)
-	if d.err != nil {
-		return d.err
-	}
-	*v = out
-	return nil
-}
-
-type PendingMessageRemovalResult struct {
-	ID              string                             `json:"id"`
-	Outcome         PendingMessageRemovalResultOutcome `json:"outcome"`
-	ClientMessageID *string                            `json:"clientMessageId,omitempty"`
-}
-
-func (v *PendingMessageRemovalResult) UnmarshalJSON(data []byte) error {
-	return decodeWith(data, "PendingMessageRemovalResult", v.decodeFrom)
-}
-
-func (v *PendingMessageRemovalResult) decodeFrom(raw map[string]json.RawMessage) error {
-	var out PendingMessageRemovalResult
-	d := fieldDecoder{raw: raw, owner: "PendingMessageRemovalResult"}
-	d.required("id", &out.ID)
-	d.required("outcome", &out.Outcome)
-	d.optional("clientMessageId", &out.ClientMessageID)
-	if d.err != nil {
-		return d.err
-	}
-	*v = out
-	return nil
-}
-
-type PendingMessageRemovalResultOutcome string
-
-const (
-	PendingMessageRemovalResultOutcomeRemoved  PendingMessageRemovalResultOutcome = "removed"
-	PendingMessageRemovalResultOutcomeTooLate  PendingMessageRemovalResultOutcome = "tooLate"
-	PendingMessageRemovalResultOutcomeNotFound PendingMessageRemovalResultOutcome = "notFound"
-)
-
-func (v *PendingMessageRemovalResultOutcome) UnmarshalJSON(data []byte) error {
-	s, err := decodeString(data, "PendingMessageRemovalResultOutcome")
-	if err != nil {
-		return err
-	}
-	switch value := PendingMessageRemovalResultOutcome(s); value {
-	case PendingMessageRemovalResultOutcomeRemoved, PendingMessageRemovalResultOutcomeTooLate, PendingMessageRemovalResultOutcomeNotFound:
-		*v = value
-		return nil
-	}
-	return unknownValue("PendingMessageRemovalResultOutcome", s)
-}
-
-type PendingMessagesRemoval struct {
-	Snapshot PendingMessagesSnapshot       `json:"snapshot"`
-	Results  []PendingMessageRemovalResult `json:"results"`
-}
-
-func (v *PendingMessagesRemoval) UnmarshalJSON(data []byte) error {
-	return decodeWith(data, "PendingMessagesRemoval", v.decodeFrom)
-}
-
-func (v *PendingMessagesRemoval) decodeFrom(raw map[string]json.RawMessage) error {
-	var out PendingMessagesRemoval
-	d := fieldDecoder{raw: raw, owner: "PendingMessagesRemoval"}
-	d.required("snapshot", &out.Snapshot)
-	d.required("results", &out.Results)
 	if d.err != nil {
 		return d.err
 	}
@@ -3197,8 +3013,6 @@ type SessionState struct {
 	ContextUsage *ContextUsage    `json:"contextUsage,omitempty"`
 	// Current goal mode; null when the session has no goal.
 	Goal          *GoalModeState      `json:"goal"`
-	PlanMode      *PlanModeState      `json:"planMode"`
-	GoalMode      *GoalModeState      `json:"goalMode"`
 	SessionSkills *SessionSkillsState `json:"sessionSkills,omitempty"`
 }
 
@@ -3241,8 +3055,6 @@ func (v *SessionState) decodeFrom(raw map[string]json.RawMessage) error {
 	d.defaulted("dumpTools", &out.DumpTools, `[]`)
 	d.optional("contextUsage", &out.ContextUsage)
 	d.defaulted("goal", &out.Goal, `null`)
-	d.defaulted("planMode", &out.PlanMode, `null`)
-	d.defaulted("goalMode", &out.GoalMode, `null`)
 	d.optional("sessionSkills", &out.SessionSkills)
 	if d.err != nil {
 		return d.err
@@ -5834,39 +5646,6 @@ func (v ExtensionError) MarshalJSON() ([]byte, error) {
 	return encodeObject(plain(v), `"type":"extension_error"`, nil)
 }
 
-type PlanReviewEvent struct {
-	SessionID         *string `json:"sessionId"`
-	PlanFilePath      string  `json:"planFilePath"`
-	FinalPlanFilePath string  `json:"finalPlanFilePath"`
-	Content           string  `json:"content"`
-	Title             *string `json:"title,omitempty"`
-}
-
-func (v *PlanReviewEvent) UnmarshalJSON(data []byte) error {
-	return decodeWith(data, "PlanReviewEvent", v.decodeFrom)
-}
-
-func (v *PlanReviewEvent) decodeFrom(raw map[string]json.RawMessage) error {
-	var out PlanReviewEvent
-	d := fieldDecoder{raw: raw, owner: "PlanReviewEvent"}
-	d.constant("type", "plan_review")
-	d.nullable("sessionId", &out.SessionID)
-	d.required("planFilePath", &out.PlanFilePath)
-	d.required("finalPlanFilePath", &out.FinalPlanFilePath)
-	d.required("content", &out.Content)
-	d.optional("title", &out.Title)
-	if d.err != nil {
-		return d.err
-	}
-	*v = out
-	return nil
-}
-
-func (v PlanReviewEvent) MarshalJSON() ([]byte, error) {
-	type plain PlanReviewEvent
-	return encodeObject(plain(v), `"type":"plan_review"`, nil)
-}
-
 type BtwStartedEvent struct {
 	BtwID    string `json:"btwId"`
 	Question string `json:"question"`
@@ -8068,6 +7847,7 @@ func (DictationTranscriptEvent) isRpcNotification()     {}
 func (DictationEndEvent) isRpcNotification()            {}
 func (BtwDeltaEvent) isRpcNotification()                {}
 func (BtwRecordEvent) isRpcNotification()               {}
+func (BtwUpdateEvent) isRpcNotification()               {}
 func (CommandOutputEvent) isRpcNotification()           {}
 func (SessionInfoUpdateEvent) isRpcNotification()       {}
 func (ConfigUpdateEvent) isRpcNotification()            {}
@@ -8157,6 +7937,8 @@ func (v *RpcNotification) UnmarshalJSON(data []byte) error {
 		value, err = decodeVariant[BtwDeltaEvent](raw)
 	case "btw_record":
 		value, err = decodeVariant[BtwRecordEvent](raw)
+	case "btw_update":
+		value, err = decodeVariant[BtwUpdateEvent](raw)
 	case "command_output":
 		value, err = decodeVariant[CommandOutputEvent](raw)
 	case "session_info_update":
@@ -8279,6 +8061,7 @@ func (DictationTranscriptEvent) isRpcServerFrame()     {}
 func (DictationEndEvent) isRpcServerFrame()            {}
 func (BtwDeltaEvent) isRpcServerFrame()                {}
 func (BtwRecordEvent) isRpcServerFrame()               {}
+func (BtwUpdateEvent) isRpcServerFrame()               {}
 func (CommandOutputEvent) isRpcServerFrame()           {}
 func (SessionInfoUpdateEvent) isRpcServerFrame()       {}
 func (ConfigUpdateEvent) isRpcServerFrame()            {}
@@ -8378,6 +8161,8 @@ func (v *RpcServerFrame) UnmarshalJSON(data []byte) error {
 		value, err = decodeVariant[BtwDeltaEvent](raw)
 	case "btw_record":
 		value, err = decodeVariant[BtwRecordEvent](raw)
+	case "btw_update":
+		value, err = decodeVariant[BtwUpdateEvent](raw)
 	case "command_output":
 		value, err = decodeVariant[CommandOutputEvent](raw)
 	case "session_info_update":
@@ -8523,6 +8308,90 @@ func (v *ClearContextResult) decodeFrom(raw map[string]json.RawMessage) error {
 	return nil
 }
 
+type BtwStartResult struct {
+	BtwID string `json:"btwId"`
+}
+
+func (v *BtwStartResult) UnmarshalJSON(data []byte) error {
+	return decodeWith(data, "BtwStartResult", v.decodeFrom)
+}
+
+func (v *BtwStartResult) decodeFrom(raw map[string]json.RawMessage) error {
+	var out BtwStartResult
+	d := fieldDecoder{raw: raw, owner: "BtwStartResult"}
+	d.required("btwId", &out.BtwID)
+	if d.err != nil {
+		return d.err
+	}
+	*v = out
+	return nil
+}
+
+type BtwCancelResult struct {
+	// Returned when the request selected an isolated answer by btwId.
+	BtwID *string `json:"btwId,omitempty"`
+	// Returned for persisted side-question cancellation, with or without recordId.
+	Cancelled *bool `json:"cancelled,omitempty"`
+}
+
+func (v *BtwCancelResult) UnmarshalJSON(data []byte) error {
+	return decodeWith(data, "BtwCancelResult", v.decodeFrom)
+}
+
+func (v *BtwCancelResult) decodeFrom(raw map[string]json.RawMessage) error {
+	var out BtwCancelResult
+	d := fieldDecoder{raw: raw, owner: "BtwCancelResult"}
+	d.optional("btwId", &out.BtwID)
+	d.optional("cancelled", &out.Cancelled)
+	if d.err != nil {
+		return d.err
+	}
+	*v = out
+	return nil
+}
+
+type BtwReleaseResult struct {
+	BtwID string `json:"btwId"`
+}
+
+func (v *BtwReleaseResult) UnmarshalJSON(data []byte) error {
+	return decodeWith(data, "BtwReleaseResult", v.decodeFrom)
+}
+
+func (v *BtwReleaseResult) decodeFrom(raw map[string]json.RawMessage) error {
+	var out BtwReleaseResult
+	d := fieldDecoder{raw: raw, owner: "BtwReleaseResult"}
+	d.required("btwId", &out.BtwID)
+	if d.err != nil {
+		return d.err
+	}
+	*v = out
+	return nil
+}
+
+type BtwPromoteResult struct {
+	BtwID       string `json:"btwId"`
+	SessionID   string `json:"sessionId"`
+	SessionFile string `json:"sessionFile"`
+}
+
+func (v *BtwPromoteResult) UnmarshalJSON(data []byte) error {
+	return decodeWith(data, "BtwPromoteResult", v.decodeFrom)
+}
+
+func (v *BtwPromoteResult) decodeFrom(raw map[string]json.RawMessage) error {
+	var out BtwPromoteResult
+	d := fieldDecoder{raw: raw, owner: "BtwPromoteResult"}
+	d.required("btwId", &out.BtwID)
+	d.required("sessionId", &out.SessionID)
+	d.required("sessionFile", &out.SessionFile)
+	if d.err != nil {
+		return d.err
+	}
+	*v = out
+	return nil
+}
+
 type SetSlowModeResult struct {
 	Enabled bool `json:"enabled"`
 }
@@ -8592,90 +8461,6 @@ func (v *SetTodosResult) decodeFrom(raw map[string]json.RawMessage) error {
 	var out SetTodosResult
 	d := fieldDecoder{raw: raw, owner: "SetTodosResult"}
 	d.required("todoPhases", &out.TodoPhases)
-	if d.err != nil {
-		return d.err
-	}
-	*v = out
-	return nil
-}
-
-type SetPlanModeResult struct {
-	PlanMode *PlanModeState `json:"planMode"`
-}
-
-func (v *SetPlanModeResult) UnmarshalJSON(data []byte) error {
-	return decodeWith(data, "SetPlanModeResult", v.decodeFrom)
-}
-
-func (v *SetPlanModeResult) decodeFrom(raw map[string]json.RawMessage) error {
-	var out SetPlanModeResult
-	d := fieldDecoder{raw: raw, owner: "SetPlanModeResult"}
-	d.nullable("planMode", &out.PlanMode)
-	if d.err != nil {
-		return d.err
-	}
-	*v = out
-	return nil
-}
-
-type ApprovePlanModeResult struct {
-	FinalPlanFilePath   string                                  `json:"finalPlanFilePath"`
-	ContextPreserved    bool                                    `json:"contextPreserved"`
-	ExecutionDispatched bool                                    `json:"executionDispatched"`
-	CompactionOutcome   *ApprovePlanModeResultCompactionOutcome `json:"compactionOutcome,omitempty"`
-}
-
-func (v *ApprovePlanModeResult) UnmarshalJSON(data []byte) error {
-	return decodeWith(data, "ApprovePlanModeResult", v.decodeFrom)
-}
-
-func (v *ApprovePlanModeResult) decodeFrom(raw map[string]json.RawMessage) error {
-	var out ApprovePlanModeResult
-	d := fieldDecoder{raw: raw, owner: "ApprovePlanModeResult"}
-	d.required("finalPlanFilePath", &out.FinalPlanFilePath)
-	d.required("contextPreserved", &out.ContextPreserved)
-	d.required("executionDispatched", &out.ExecutionDispatched)
-	d.optional("compactionOutcome", &out.CompactionOutcome)
-	if d.err != nil {
-		return d.err
-	}
-	*v = out
-	return nil
-}
-
-type ApprovePlanModeResultCompactionOutcome string
-
-const (
-	ApprovePlanModeResultCompactionOutcomeOk        ApprovePlanModeResultCompactionOutcome = "ok"
-	ApprovePlanModeResultCompactionOutcomeCancelled ApprovePlanModeResultCompactionOutcome = "cancelled"
-	ApprovePlanModeResultCompactionOutcomeFailed    ApprovePlanModeResultCompactionOutcome = "failed"
-)
-
-func (v *ApprovePlanModeResultCompactionOutcome) UnmarshalJSON(data []byte) error {
-	s, err := decodeString(data, "ApprovePlanModeResultCompactionOutcome")
-	if err != nil {
-		return err
-	}
-	switch value := ApprovePlanModeResultCompactionOutcome(s); value {
-	case ApprovePlanModeResultCompactionOutcomeOk, ApprovePlanModeResultCompactionOutcomeCancelled, ApprovePlanModeResultCompactionOutcomeFailed:
-		*v = value
-		return nil
-	}
-	return unknownValue("ApprovePlanModeResultCompactionOutcome", s)
-}
-
-type GoalModeResult struct {
-	GoalMode *GoalModeState `json:"goalMode"`
-}
-
-func (v *GoalModeResult) UnmarshalJSON(data []byte) error {
-	return decodeWith(data, "GoalModeResult", v.decodeFrom)
-}
-
-func (v *GoalModeResult) decodeFrom(raw map[string]json.RawMessage) error {
-	var out GoalModeResult
-	d := fieldDecoder{raw: raw, owner: "GoalModeResult"}
-	d.nullable("goalMode", &out.GoalMode)
 	if d.err != nil {
 		return d.err
 	}
@@ -9166,25 +8951,6 @@ func (v *BtwResult) decodeFrom(raw map[string]json.RawMessage) error {
 	return nil
 }
 
-type BtwCancelResult struct {
-	Cancelled bool `json:"cancelled"`
-}
-
-func (v *BtwCancelResult) UnmarshalJSON(data []byte) error {
-	return decodeWith(data, "BtwCancelResult", v.decodeFrom)
-}
-
-func (v *BtwCancelResult) decodeFrom(raw map[string]json.RawMessage) error {
-	var out BtwCancelResult
-	d := fieldDecoder{raw: raw, owner: "BtwCancelResult"}
-	d.required("cancelled", &out.Cancelled)
-	if d.err != nil {
-		return d.err
-	}
-	*v = out
-	return nil
-}
-
 type GetBtwHistoryResult struct {
 	Records []BtwHistoryRecord `json:"records"`
 }
@@ -9371,10 +9137,13 @@ func (c Commands) BtwStart(ctx context.Context, p BtwStartCommand) (BtwStartResu
 
 // BtwCancelCommand holds the parameters of "btw_cancel".
 type BtwCancelCommand struct {
-	BtwID string `json:"btwId"`
+	// Isolated answer selector; mutually exclusive with recordId.
+	BtwID *string `json:"btwId,omitempty"`
+	// Persisted side-question selector; omitted to cancel the running side question.
+	RecordID *string `json:"recordId,omitempty"`
 }
 
-// BtwCancel sends "btw_cancel": Cancel an isolated BTW answer.
+// BtwCancel sends "btw_cancel": Cancel an isolated BTW answer by btwId, or the running side question (only recordId when given).
 func (c Commands) BtwCancel(ctx context.Context, p BtwCancelCommand) (BtwCancelResult, error) {
 	var out BtwCancelResult
 	err := c.call(ctx, "btw_cancel", p, 0, &out)
@@ -9429,32 +9198,6 @@ type GetActivityDetailCommand struct {
 func (c Commands) GetActivityDetail(ctx context.Context, p GetActivityDetailCommand) (SessionActivityDetail, error) {
 	var out SessionActivityDetail
 	err := c.call(ctx, "get_activity_detail", p, 0, &out)
-	return out, err
-}
-
-// GetPendingMessagesCommand holds the parameters of "get_pending_messages".
-type GetPendingMessagesCommand struct {
-	SessionID string `json:"sessionId"`
-}
-
-// GetPendingMessages sends "get_pending_messages": Read removable pending inputs.
-func (c Commands) GetPendingMessages(ctx context.Context, p GetPendingMessagesCommand) (PendingMessagesSnapshot, error) {
-	var out PendingMessagesSnapshot
-	err := c.call(ctx, "get_pending_messages", p, 0, &out)
-	return out, err
-}
-
-// RemovePendingMessagesCommand holds the parameters of "remove_pending_messages".
-type RemovePendingMessagesCommand struct {
-	SessionID  string   `json:"sessionId"`
-	Generation string   `json:"generation"`
-	Ids        []string `json:"ids"`
-}
-
-// RemovePendingMessages sends "remove_pending_messages": Remove identified pending inputs from the specified generation.
-func (c Commands) RemovePendingMessages(ctx context.Context, p RemovePendingMessagesCommand) (PendingMessagesRemoval, error) {
-	var out PendingMessagesRemoval
-	err := c.call(ctx, "remove_pending_messages", p, 0, &out)
 	return out, err
 }
 
@@ -9591,93 +9334,6 @@ func (c Commands) SetTodos(ctx context.Context, p SetTodosCommand) ([]TodoPhase,
 	var out SetTodosResult
 	err := c.call(ctx, "set_todos", p, 0, &out)
 	return out.TodoPhases, err
-}
-
-// SetPlanModeCommand holds the parameters of "set_plan_mode".
-type SetPlanModeCommand struct {
-	Enabled      bool                        `json:"enabled"`
-	PlanFilePath *string                     `json:"planFilePath,omitempty"`
-	Workflow     *SetPlanModeCommandWorkflow `json:"workflow,omitempty"`
-}
-
-// SetPlanMode sends "set_plan_mode": Enable or disable the browser plan workflow.
-func (c Commands) SetPlanMode(ctx context.Context, p SetPlanModeCommand) (SetPlanModeResult, error) {
-	var out SetPlanModeResult
-	err := c.call(ctx, "set_plan_mode", p, 0, &out)
-	return out, err
-}
-
-type SetPlanModeCommandWorkflow string
-
-const (
-	SetPlanModeCommandWorkflowParallel  SetPlanModeCommandWorkflow = "parallel"
-	SetPlanModeCommandWorkflowIterative SetPlanModeCommandWorkflow = "iterative"
-)
-
-func (v *SetPlanModeCommandWorkflow) UnmarshalJSON(data []byte) error {
-	s, err := decodeString(data, "SetPlanModeCommandWorkflow")
-	if err != nil {
-		return err
-	}
-	switch value := SetPlanModeCommandWorkflow(s); value {
-	case SetPlanModeCommandWorkflowParallel, SetPlanModeCommandWorkflowIterative:
-		*v = value
-		return nil
-	}
-	return unknownValue("SetPlanModeCommandWorkflow", s)
-}
-
-// ApprovePlanModeCommand holds the parameters of "approve_plan_mode".
-type ApprovePlanModeCommand struct {
-	FinalPlanFilePath    string  `json:"finalPlanFilePath"`
-	PlanFilePath         *string `json:"planFilePath,omitempty"`
-	PreserveContext      *bool   `json:"preserveContext,omitempty"`
-	CompactBeforeExecute *bool   `json:"compactBeforeExecute,omitempty"`
-}
-
-// ApprovePlanMode sends "approve_plan_mode": Approve a plan and dispatch execution with the chosen context policy.
-func (c Commands) ApprovePlanMode(ctx context.Context, p ApprovePlanModeCommand) (ApprovePlanModeResult, error) {
-	var out ApprovePlanModeResult
-	err := c.call(ctx, "approve_plan_mode", p, 0, &out)
-	return out, err
-}
-
-// GoalModeCommand holds the parameters of "goal_mode".
-type GoalModeCommand struct {
-	Op GoalModeCommandOp `json:"op"`
-	// Required for create; omitted for lifecycle mutations.
-	Objective   *string `json:"objective,omitempty"`
-	TokenBudget *int64  `json:"tokenBudget,omitempty"`
-}
-
-// GoalMode sends "goal_mode": Change the browser goal workflow.
-func (c Commands) GoalMode(ctx context.Context, p GoalModeCommand) (GoalModeResult, error) {
-	var out GoalModeResult
-	err := c.call(ctx, "goal_mode", p, 0, &out)
-	return out, err
-}
-
-type GoalModeCommandOp string
-
-const (
-	GoalModeCommandOpCreate    GoalModeCommandOp = "create"
-	GoalModeCommandOpPause     GoalModeCommandOp = "pause"
-	GoalModeCommandOpResume    GoalModeCommandOp = "resume"
-	GoalModeCommandOpDrop      GoalModeCommandOp = "drop"
-	GoalModeCommandOpSetBudget GoalModeCommandOp = "set_budget"
-)
-
-func (v *GoalModeCommandOp) UnmarshalJSON(data []byte) error {
-	s, err := decodeString(data, "GoalModeCommandOp")
-	if err != nil {
-		return err
-	}
-	switch value := GoalModeCommandOp(s); value {
-	case GoalModeCommandOpCreate, GoalModeCommandOpPause, GoalModeCommandOpResume, GoalModeCommandOpDrop, GoalModeCommandOpSetBudget:
-		*v = value
-		return nil
-	}
-	return unknownValue("GoalModeCommandOp", s)
 }
 
 // SetActiveToolsCommand holds the parameters of "set_active_tools".
@@ -10268,18 +9924,6 @@ func (c Commands) Btw(ctx context.Context, p BtwCommand) (BtwHistoryRecord, erro
 	var out BtwResult
 	err := c.call(ctx, "btw", p, 0, &out)
 	return out.Record, err
-}
-
-// BtwCancelCommand holds the parameters of "btw_cancel".
-type BtwCancelCommand struct {
-	RecordID *string `json:"recordId,omitempty"`
-}
-
-// BtwCancel sends "btw_cancel": Cancel the running side question (only topic `recordId` when given); false when none matches.
-func (c Commands) BtwCancel(ctx context.Context, p BtwCancelCommand) (bool, error) {
-	var out BtwCancelResult
-	err := c.call(ctx, "btw_cancel", p, 0, &out)
-	return out.Cancelled, err
 }
 
 // GetBtwHistory sends "get_btw_history": List the session's side-question records, newest first.

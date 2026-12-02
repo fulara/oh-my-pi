@@ -467,33 +467,6 @@ export interface SessionActivityDetail {
 	observedAt: number;
 }
 
-export interface PendingMessage {
-	id: string;
-	queue: QueuedMessageQueue;
-	state: "queued" | "claimed";
-	removable: boolean;
-	text: string;
-	images?: ImageContent[];
-	clientMessageId?: string;
-}
-
-export interface PendingMessagesSnapshot {
-	sessionId: string;
-	generation: string;
-	items: PendingMessage[];
-}
-
-export interface PendingMessageRemovalResult {
-	id: string;
-	outcome: "removed" | "tooLate" | "notFound";
-	clientMessageId?: string;
-}
-
-export interface PendingMessagesRemoval {
-	snapshot: PendingMessagesSnapshot;
-	results: PendingMessageRemovalResult[];
-}
-
 export interface SessionRecap {
 	id: number;
 	text: string;
@@ -1981,16 +1954,6 @@ export interface GetActivityDetailParams {
 	activityId: string;
 }
 
-export interface GetPendingMessagesParams {
-	sessionId: string;
-}
-
-export interface RemovePendingMessagesParams {
-	sessionId: string;
-	generation: string;
-	ids: string[];
-}
-
 export interface GetSessionRecapParams {
 	sessionId: string;
 }
@@ -2377,8 +2340,6 @@ export interface RpcWireCommands {
 	btw_promote: { params: BtwPromoteParams; result: BtwPromoteResult };
 	get_activity: { params: GetActivityParams; result: SessionActivitySnapshot };
 	get_activity_detail: { params: GetActivityDetailParams; result: SessionActivityDetail };
-	get_pending_messages: { params: GetPendingMessagesParams; result: PendingMessagesSnapshot };
-	remove_pending_messages: { params: RemovePendingMessagesParams; result: PendingMessagesRemoval };
 	get_session_recap: { params: GetSessionRecapParams; result: SessionRecapSnapshot };
 	get_session_skills: { params: GetSessionSkillsParams; result: SessionSkillsCatalogResult };
 	set_session_skills: { params: SetSessionSkillsParams; result: SessionSkillsState };

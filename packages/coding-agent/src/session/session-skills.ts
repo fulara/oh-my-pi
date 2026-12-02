@@ -71,8 +71,8 @@ function render(skills: readonly PinnedSkill[], obfuscate: (text: string) => str
 		baseDir: obfuscate(skill.baseDir),
 		body: obfuscate(skill.body),
 	}));
-	// Check the expanded size before allocating escaped bodies. Handlebars only
-	// adds the static template around these already XML-escaped values.
+	// Check the expanded size before allocating escaped bodies. The template only
+	// adds static text around these already XML-escaped values.
 	let bytes = Buffer.byteLength(
 		prompt.render(template, { skills: skills.map(() => ({ name: "", id: "", baseDir: "", body: "" })) }),
 	);

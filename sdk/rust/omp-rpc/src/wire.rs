@@ -3149,41 +3149,6 @@ pub struct SessionActivityDetail {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct PendingMessage {
-	pub id: String,
-	pub queue: QueuedMessageQueue,
-	pub state: PendingMessageState,
-	pub removable: bool,
-	pub text: String,
-	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub images: Option<Vec<ImageContent>>,
-	#[serde(rename = "clientMessageId", default, skip_serializing_if = "Option::is_none")]
-	pub client_message_id: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct PendingMessagesSnapshot {
-	#[serde(rename = "sessionId")]
-	pub session_id: String,
-	pub generation: String,
-	pub items: Vec<PendingMessage>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct PendingMessageRemovalResult {
-	pub id: String,
-	pub outcome: PendingMessageRemovalResultOutcome,
-	#[serde(rename = "clientMessageId", default, skip_serializing_if = "Option::is_none")]
-	pub client_message_id: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct PendingMessagesRemoval {
-	pub snapshot: PendingMessagesSnapshot,
-	pub results: Vec<PendingMessageRemovalResult>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SessionRecap {
 	pub id: i64,
 	pub text: String,
@@ -6014,20 +5979,6 @@ pub struct GetActivityDetailParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct GetPendingMessagesParams {
-	#[serde(rename = "sessionId")]
-	pub session_id: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct RemovePendingMessagesParams {
-	#[serde(rename = "sessionId")]
-	pub session_id: String,
-	pub generation: String,
-	pub ids: Vec<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GetSessionRecapParams {
 	#[serde(rename = "sessionId")]
 	pub session_id: String,
@@ -6748,45 +6699,6 @@ impl AssistantErrorEventReason {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum PendingMessageState {
-	#[serde(rename = "queued")]
-	Queued,
-	#[serde(rename = "claimed")]
-	Claimed,
-}
-
-impl PendingMessageState {
-	/// Wire value.
-	pub fn as_str(self) -> &'static str {
-		match self {
-			Self::Queued => "queued",
-			Self::Claimed => "claimed",
-		}
-	}
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum PendingMessageRemovalResultOutcome {
-	#[serde(rename = "removed")]
-	Removed,
-	#[serde(rename = "tooLate")]
-	TooLate,
-	#[serde(rename = "notFound")]
-	NotFound,
-}
-
-impl PendingMessageRemovalResultOutcome {
-	/// Wire value.
-	pub fn as_str(self) -> &'static str {
-		match self {
-			Self::Removed => "removed",
-			Self::TooLate => "tooLate",
-			Self::NotFound => "notFound",
-		}
-	}
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum SessionSkillCatalogEntryStatus {
 	#[serde(rename = "available")]
 	Available,
@@ -7431,42 +7343,6 @@ impl Command for GetActivityDetailCommand {
 
 	fn decode(data: Option<Value>) -> Result<Self::Output, serde_json::Error> {
 		serde_json::from_value::<SessionActivityDetail>(data.unwrap_or_else(|| Value::Object(Map::new())))
-	}
-}
-
-/// Read removable pending inputs.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct GetPendingMessagesCommand {
-	#[serde(rename = "sessionId")]
-	pub session_id: String,
-}
-
-impl Command for GetPendingMessagesCommand {
-	const NAME: &'static str = "get_pending_messages";
-	const TIMEOUT_MS: Option<u64> = None;
-	type Output = PendingMessagesSnapshot;
-
-	fn decode(data: Option<Value>) -> Result<Self::Output, serde_json::Error> {
-		serde_json::from_value::<PendingMessagesSnapshot>(data.unwrap_or_else(|| Value::Object(Map::new())))
-	}
-}
-
-/// Remove identified pending inputs from the specified generation.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct RemovePendingMessagesCommand {
-	#[serde(rename = "sessionId")]
-	pub session_id: String,
-	pub generation: String,
-	pub ids: Vec<String>,
-}
-
-impl Command for RemovePendingMessagesCommand {
-	const NAME: &'static str = "remove_pending_messages";
-	const TIMEOUT_MS: Option<u64> = None;
-	type Output = PendingMessagesRemoval;
-
-	fn decode(data: Option<Value>) -> Result<Self::Output, serde_json::Error> {
-		serde_json::from_value::<PendingMessagesRemoval>(data.unwrap_or_else(|| Value::Object(Map::new())))
 	}
 }
 

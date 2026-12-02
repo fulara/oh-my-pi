@@ -62,22 +62,6 @@ export const stateDefs = {
 		truncated: "boolean",
 		observedAt: "number",
 	},
-	PendingMessage: {
-		id: "string",
-		queue: "QueuedMessageQueue",
-		state: "'queued' | 'claimed'",
-		removable: "boolean",
-		text: "string",
-		"images?": "ImageContent[]",
-		"clientMessageId?": "string",
-	},
-	PendingMessagesSnapshot: { sessionId: "string", generation: "string", items: "PendingMessage[]" },
-	PendingMessageRemovalResult: {
-		id: "string",
-		outcome: "'removed' | 'tooLate' | 'notFound'",
-		"clientMessageId?": "string",
-	},
-	PendingMessagesRemoval: { snapshot: "PendingMessagesSnapshot", results: "PendingMessageRemovalResult[]" },
 	SessionRecap: {
 		id: "number.integer",
 		text: "string",

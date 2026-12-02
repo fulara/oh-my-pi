@@ -14,7 +14,7 @@
 import { createWriteStream } from "node:fs";
 import * as path from "node:path";
 import { ThinkingLevel } from "@oh-my-pi/pi-agent-core";
-import type { ImageContent, Model } from "@oh-my-pi/pi-ai";
+import type { Model } from "@oh-my-pi/pi-ai";
 import { getOAuthProviders, isLoginListed } from "@oh-my-pi/pi-ai/oauth";
 import { toolWireSchema } from "@oh-my-pi/pi-ai/utils/schema";
 import { routedModelsAreEqual } from "@oh-my-pi/pi-catalog/models";
@@ -43,7 +43,6 @@ import {
 	type SkillPromptInput,
 	type SkillRediscoverySource,
 } from "../../extensibility/skills";
-import { type Theme, theme } from "@oh-my-pi/pi-tui/theme";
 import {
 	choiceValue,
 	defaultFormData,
@@ -2627,7 +2626,6 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 						clientMessageId,
 						...(command.type === "prompt" ? { streamingBehavior: command.streamingBehavior } : {}),
 						onPromptAdmitted,
-						onQueuedMessageRemoved: receipt => promptResults.remove(ticket, receipt),
 					}),
 				results: promptResults,
 				onError: onPromptError(command.id, command.type),

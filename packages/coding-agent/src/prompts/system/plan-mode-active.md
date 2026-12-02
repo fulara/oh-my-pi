@@ -121,4 +121,3 @@ Turn ends ONLY:
 
 NEVER request plan approval via prose/{% if askAvailable %}`{{askToolName}}`{% else %}a question{% endif %}; MUST use `propose`. MUST continue until decision-complete.
 </critical>
-{{/if}}
