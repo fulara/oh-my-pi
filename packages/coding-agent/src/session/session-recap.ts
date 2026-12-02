@@ -57,7 +57,8 @@ export class SessionRecapController {
 
 	enable(host: IdleRecapHost): () => void {
 		if (this.session.isDisposed) throw new Error("Cannot enable recaps on a disposed session");
-		if (this.#host) throw new Error("Idle recaps already have a host");
+		// One generator per session: a later host (a second controller on the same session) gets none.
+		if (this.#host) return () => {};
 		this.#host = host;
 		this.#unsubscribeSettings = cfgRecap.listen(this.session.settings, () => {
 			if (!this.#settled) return;

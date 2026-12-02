@@ -15823,17 +15823,12 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			}
 		}
 
-		this.#disconnectFromAgent();
-		await this.abort({ goalReason: "internal" });
-		let finishSessionSwitch: void | (() => void);
+		// Fura fork: quiesce (drain a /btw, stop live commands) before the abort, so a refused
+		// quiesce leaves the source session untouched.
+		const finishSessionSwitch = await this.#sessionBeforeSwitchReconciler?.();
 		try {
-			finishSessionSwitch = await this.#sessionBeforeSwitchReconciler?.();
-		} catch (error) {
-			// Fura fork: a refused quiesce (e.g. a /btw that did not drain) leaves the current session in place.
-			this.#reconnectToAgent();
-			throw error;
-		}
-		try {
+			this.#disconnectFromAgent();
+			await this.abort({ goalReason: "internal" });
 			await this.#bash.flushPending();
 			this.#flushExcludedRows();
 			// Flush pending writes before switching so restore snapshots reflect committed state.

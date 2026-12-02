@@ -94,7 +94,9 @@ describe("RPC legacy mode journals", () => {
 				await runtime.reconcileSession();
 				expect(resumedSession.getPlanModeState()).toBeUndefined();
 				expect(resumedSession.getGoalModeState()).toBeUndefined();
-				expect(resumedSession.getActiveToolNames()).toEqual(["read", "write"]);
+				// Upstream keeps `report_issue` active in every session; compare the journal's tools.
+				const journalTools = () => resumedSession.getActiveToolNames().filter(name => name !== "report_issue");
+				expect(journalTools()).toEqual(["read", "write"]);
 				expect(resumedSession.sessionManager.buildSessionContext().mode).toBe(mode);
 				expect(await fs.readFile(sessionFile!, "utf8")).toBe(journal);
 				expect(await fs.readFile(planFilePath, "utf8")).toBe(planContent);
@@ -109,10 +111,10 @@ describe("RPC legacy mode journals", () => {
 						enabled: false,
 						goal: { id: "legacy-goal", status: "paused" },
 					});
-					expect(resumedSession.getActiveToolNames()).toEqual(["read", "write", "goal"]);
+					expect(journalTools()).toEqual(["read", "write", "goal"]);
 				} else {
 					expect(resumedSession.getGoalModeState()).toBeUndefined();
-					expect(resumedSession.getActiveToolNames()).toEqual(["read", "write"]);
+					expect(journalTools()).toEqual(["read", "write"]);
 					expect(await fs.readFile(sessionFile!, "utf8")).toBe(journal);
 				}
 			} finally {

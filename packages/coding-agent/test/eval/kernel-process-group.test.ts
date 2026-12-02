@@ -39,7 +39,8 @@ afterEach(() => vi.restoreAllMocks());
 function fakeProcess(write: () => Promise<number>) {
 	const exited = Promise.withResolvers<number>();
 	const proc = {
-		pid: undefined,
+		// Fura fork: setProcess pins the pid; above every pid_max, so nothing real is pinned.
+		pid: 0x7fffffff,
 		stdin: { write, flush: () => undefined, end: () => {} },
 		stdout: new ReadableStream<Uint8Array>(),
 		stderr: new ReadableStream<Uint8Array>(),
@@ -70,9 +71,10 @@ describe("BaseKernel stdin failures", () => {
 			// Same mapping as a kernel exit; callers warn that completion is uncertain only for kernel-killed results.
 			expect(result).toMatchObject({ status: "error", cancelled: true, kernelKilled: true });
 			expect(result.error).toMatchObject({ name: "TransportError", value: "EPIPE: broken pipe, write" });
-			// The broken pipe is terminal: the kernel stops reporting alive and is killed.
+			// The broken pipe is terminal: the kernel stops reporting alive.
 			expect(kernel.isAlive()).toBe(false);
-			expect(await exited).toBe(0);
+			// Fura fork: without a pinned identity the process is not signalled.
+			expect(await Promise.race([exited, Bun.sleep(50).then(() => "not killed")])).toBe("not killed");
 		} finally {
 			await kernel.shutdown({ timeoutMs: 50 });
 		}
@@ -89,8 +91,9 @@ describe("BaseKernel stdin failures", () => {
 			expect(kernel.isAlive()).toBe(true);
 
 			write.reject(new Error("EPIPE: broken pipe, write"));
-			expect(await exited).toBe(0);
-			expect(kernel.isAlive()).toBe(false);
+			await waitUntil(() => !kernel.isAlive(), "kernel was not retired after the broken pipe");
+			// Fura fork: without a pinned identity the process is not signalled.
+			expect(await Promise.race([exited, Bun.sleep(50).then(() => "not killed")])).toBe("not killed");
 		} finally {
 			await kernel.shutdown({ timeoutMs: 50 });
 		}
