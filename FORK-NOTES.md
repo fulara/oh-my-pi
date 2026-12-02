@@ -39,8 +39,7 @@ the patch is dropped or upstream supersedes it.
     the exact `Process.identity()` and a process is re-adopted or stopped after a daemon restart
     only on an exact match, otherwise it stays on the board as `failed` and is never signalled;
   - MCP stdio servers stop through their pinned identity.
-- Stopping a PTY daemon unit sends SIGTERM through its pinned child and escalates to KILL only past
-  the stop timeout; adopting a pid under the name of an unverified unit is refused.
+- Adopting a pid under the name of an unverified daemon unit is refused.
 - A disasm worker whose identity cannot be verified after a daemon restart keeps its database lock
   for the daemon's lifetime.
 - The RPC `branch` command returns the selected images with the text.

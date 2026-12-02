@@ -2420,8 +2420,7 @@ export class UnitTable {
 		this.#transition(entry);
 		// Fura fork: stop only through the unit's own pinned handles; never a pid or group lookup.
 		const child = runtime.child;
-		// SIGTERM through the pinned PTY child; the KILL escalation below runs only past the timeout.
-		if (runtime.pty) runtime.pty.signal(os.constants.signals.SIGTERM);
+		if (runtime.pty) runtime.pty.kill();
 		else if (child?.signalable) await child.terminate(timeoutMs);
 		else if (child) {
 			this.#markUnverified(entry, "no pinned process identity to stop it with");
