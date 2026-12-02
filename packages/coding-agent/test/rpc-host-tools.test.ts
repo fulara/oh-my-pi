@@ -14,9 +14,15 @@ const emptyParameters = { type: "object", properties: {}, additionalProperties: 
 
 function hostBridge() {
 	const frames: Array<RpcHostToolCallRequest | RpcHostToolCancelRequest> = [];
-	const bridge = new RpcHostToolBridge(frame => {
-		frames.push(frame);
-	});
+	// Fura fork: the bridge also routes host background jobs; these tests never start one.
+	const bridge = new RpcHostToolBridge(
+		frame => {
+			frames.push(frame);
+		},
+		() => {
+			throw new Error("Host background jobs are not used by this test");
+		},
+	);
 	const callId = () => {
 		const request = frames[0];
 		if (request?.type !== "host_tool_call") throw new Error("Expected host_tool_call frame");

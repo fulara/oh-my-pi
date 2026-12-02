@@ -8,6 +8,7 @@ import { parseSessionEntries } from "@oh-my-pi/pi-coding-agent/session/session-l
 import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
 
 describe("RpcClient.start", () => {
+	// Fura fork: resuming through a cwd alias is not a project switch and never touches repo snapshot refs.
 	test("starts and switches legacy sessions through cwd aliases without capturing or deleting repository snapshots", async () => {
 		const root = await fs.mkdtemp(path.join(os.tmpdir(), "omp-rpc-no-repo-snapshots-"));
 		const repoDir = path.join(root, "repo");
@@ -71,11 +72,17 @@ describe("RpcClient.start", () => {
 			expect(await client.getMessages()).toContainEqual(
 				expect.objectContaining({ role: "user", content: "Legacy conversation" }),
 			);
-			const loaded = parseSessionEntries(await fs.readFile(legacyPath, "utf8"));
-			expect(loaded).toContainEqual(
+			expect(parseSessionEntries(await fs.readFile(legacyPath, "utf8"))).toContainEqual(
 				expect.objectContaining({ type: "custom", id: entryId, customType: "repo-diff-snapshot" }),
 			);
-			expect(await fs.readFile(legacyPath, "utf8")).toBe(legacyBytes);
+			// Upstream appends a session_activation entry on switch; everything before it is untouched.
+			const legacyAfter = await fs.readFile(legacyPath, "utf8");
+			expect(legacyAfter.startsWith(legacyBytes)).toBe(true);
+			expect(
+				parseSessionEntries(legacyAfter.slice(legacyBytes.length)).every(
+					entry => entry.type === "custom" && entry.customType === "session_activation",
+				),
+			).toBe(true);
 			expect(git("for-each-ref", "--format=%(refname) %(objectname)")).toBe(refsBefore);
 			expect(await fs.readFile(path.join(cwd, ".git", "index"))).toEqual(indexBefore);
 			expect(git("count-objects", "-v")).toBe(objectsBefore);
@@ -86,7 +93,7 @@ describe("RpcClient.start", () => {
 			await client?.stop();
 			await fs.rm(root, { recursive: true, force: true });
 		}
-	}, 30000);
+	}, 30_000);
 
 	test("rejects when RPC process exits immediately", async () => {
 		using client = new RpcClient({
@@ -97,10 +104,7 @@ describe("RpcClient.start", () => {
 			env: { PI_NO_TITLE: "1" },
 		});
 
-			await expect(client.start()).rejects.toThrow(/Unknown provider.*__missing_provider__/);
-		} finally {
-			await fs.rm(root, { recursive: true, force: true });
-		}
+		await expect(client.start()).rejects.toThrow(/Unknown provider.*__missing_provider__/);
 	});
 	test("launcher builder receives the complete agent argv", async () => {
 		let received: string[] | undefined;

@@ -123,7 +123,8 @@ describe("RPC subagent registry", () => {
 		{
 			command: { type: "branch", entryId: "entry-1" },
 			session: { branch: async () => ({ selectedText: "Branch text", selectedImages: [], cancelled: false }) },
-			data: { text: "Branch text", cancelled: false },
+			// Fura fork: branch also returns the selected prompt's images.
+			data: { text: "Branch text", images: [], cancelled: false },
 		},
 		{
 			command: { type: "fork", entryId: "entry-1" },
@@ -143,7 +144,8 @@ describe("RPC subagent registry", () => {
 		{
 			command: { type: "branch", entryId: "entry-1" },
 			session: { branch: async () => ({ selectedText: "", selectedImages: [], cancelled: true }) },
-			data: { text: "", cancelled: true },
+			// Fura fork: branch also returns the selected prompt's images.
+			data: { text: "", images: [], cancelled: true },
 		},
 		{ command: { type: "fork" }, session: { fork: async () => false }, data: { cancelled: true } },
 	])("a $command.type with $data clears stale snapshots only when it succeeds", async ({ command, session, data }) => {
@@ -162,20 +164,14 @@ describe("RPC subagent registry", () => {
 		}
 	});
 
-	test("rejects branch while the session is streaming or compacting", async () => {
-		await expect(
-			handleRpcSessionChange(createSessionChangeSession({ isStreaming: true }), {
-				type: "branch",
-				entryId: "entry-1",
-			}),
-		).rejects.toThrow("Cannot branch while a response is in progress");
-
-		await expect(
-			handleRpcSessionChange(createSessionChangeSession({ isCompacting: true }), {
-				type: "branch",
-				entryId: "entry-1",
-			}),
-		).rejects.toThrow("Cannot branch while compaction is in progress");
+	// Fura fork: RPC branch refuses to run while a response or compaction is in flight.
+	test.each<{ state: Partial<RpcSessionChangeSession>; message: string }>([
+		{ state: { isStreaming: true, isCompacting: false }, message: "Cannot branch while a response is in progress" },
+		{ state: { isStreaming: false, isCompacting: true }, message: "Cannot branch while compaction is in progress" },
+	])("rejects branch with $message", async ({ state, message }) => {
+		const branch = async () => ({ selectedText: "unused", selectedImages: [], cancelled: false });
+		const session = { ...state, branch } as RpcSessionChangeSession;
+		await expect(handleRpcSessionChange(session, { type: "branch", entryId: "entry-1" })).rejects.toThrow(message);
 	});
 
 	test("prunes terminal lifecycle snapshots while retaining transcript selectors", () => {

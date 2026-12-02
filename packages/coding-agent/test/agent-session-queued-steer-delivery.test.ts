@@ -5,9 +5,10 @@
  * messages just disappear"): a steer landing at the run's yield boundary must force
  * another turn, and one landing while the prompt unwinds must drain on settle.
  */
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, vi } from "bun:test";
 import { type } from "@oh-my-pi/omptype";
 import type { AgentMessage, AgentTool, AgentToolContext } from "@oh-my-pi/pi-agent-core";
+import type { ImageContent } from "@oh-my-pi/pi-ai";
 import type { MockHandler, MockModel } from "@oh-my-pi/pi-ai/providers/mock";
 import type { PromptTemplate } from "@oh-my-pi/pi-coding-agent/config/prompt-templates";
 import { InputController } from "@oh-my-pi/pi-coding-agent/modes/controllers/input-controller";
@@ -16,7 +17,7 @@ import { tryRunRpcSkillCommand } from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-m
 import { cfgMagicKeyword, cfgMagicKeywordsEnabled } from "@oh-my-pi/pi-coding-agent/modes/settings";
 import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
 import { type CustomMessage, USER_INTERRUPT_LABEL } from "@oh-my-pi/pi-coding-agent/session/messages";
-import type { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
+import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
 import { tagImageAttachmentSource } from "@oh-my-pi/pi-coding-agent/utils/image-source";
 import { withTimeout } from "@oh-my-pi/pi-utils";
 import manualContinuePrompt from "../src/prompts/system/manual-continue.md" with { type: "text" };
@@ -828,13 +829,13 @@ describe("AgentSession queued steer delivery", () => {
 			});
 		}
 	});
+	// Fura fork: client message IDs correlate queued input through events and reload.
 	it("correlates consumed prompt, steer, and follow-up messages through events and persisted reload without matching text", async () => {
-		const sessionManager = SessionManager.create(tempDir, path.join(tempDir, "sessions"));
-		const { session, mock } = await createSession(
-			[{ content: ["Initial answer"] }, { content: ["Queued work consumed"] }],
-			[],
+		const sessionManager = SessionManager.create(harness.dir.path(), harness.dir.join("sessions"));
+		const { session, mock } = harness.create({
+			mock: { responses: [{ content: ["Initial answer"] }, { content: ["Queued work consumed"] }] },
 			sessionManager,
-		);
+		});
 		const ended: AgentMessage[] = [];
 		session.setSteeringMode("all");
 		session.setFollowUpMode("all");

@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
+import { Process } from "@oh-my-pi/pi-natives";
 import { disposeAllVmContexts } from "@oh-my-pi/pi-coding-agent/eval/js/context-manager";
 import { findFreeCdpPort, gracefulKillTreeOnce, waitForCdp } from "@oh-my-pi/pi-coding-agent/tools/browser/attach";
 import { prepareElementUpload } from "@oh-my-pi/pi-coding-agent/tools/browser/interactions";
@@ -159,12 +160,13 @@ async function connected(route: UploadRoute, options: { page?: string; maxMessag
 		],
 		{ stdin: "ignore", stdout: "ignore", stderr: "ignore" },
 	);
+	const owned = Process.fromPid(child.pid)!;
 	const proxy = startCdpProxy(port, { ...options, denyFilePaths: route === "contents" });
 	const tab = chromiumHost("browser-upload-connected", tempDir).tab(`upload-${crypto.randomUUID()}`);
 	const close = async () => {
 		await tab.close().catch(() => undefined);
 		proxy.stop();
-		await gracefulKillTreeOnce(child.pid);
+		await gracefulKillTreeOnce(owned);
 		await child.exited;
 		await fs.rm(root, { recursive: true, force: true });
 	};

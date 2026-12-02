@@ -47,12 +47,7 @@ describe("runBoundedProbe", () => {
 			"-e",
 			`const child=Bun.spawn([process.execPath,"-e","await Bun.sleep(10_000)"],{stdin:"ignore",stdout:"ignore",stderr:"ignore"});await Bun.write(${JSON.stringify(pidFile)},JSON.stringify({pid:child.pid,parent:process.pid}));await child.exited`,
 		];
-		const pending = runBoundedProbe(wrapper, {
-			cwd: process.cwd(),
-			env: baseEnv(),
-			timeoutMs: 5_000,
-			signal: controller.signal,
-		});
+		const pending = runBoundedProbe(wrapper, opts({ timeoutMs: 5_000, signal: controller.signal }));
 		try {
 			const deadline = Date.now() + 2_000;
 			while (!(await Bun.file(pidFile).exists())) {

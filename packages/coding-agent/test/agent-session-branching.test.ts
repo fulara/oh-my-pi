@@ -104,4 +104,26 @@ describe("AgentSession branching", () => {
 		expect(await session.navigateTree(leafId)).toMatchObject({ editorText: "aborted prompt", cancelled: false });
 		expect(sessionManager.getLeafId()).toBe(parentId);
 	});
+
+	// Fura fork: branch candidates include image-only prompts and report their image counts.
+	it("lists text-only, image-backed, and image-only prompts with exact image counts", async () => {
+		const { session, sessionManager } = harness.create();
+		const detailed: ImageContent = { type: "image", data: "c2Vjb25k", mimeType: "image/jpeg", detail: "high" };
+		const textOnlyId = sessionManager.appendMessage(userMessage("plain text"));
+		const mixedId = sessionManager.appendMessage(
+			userMessage([{ type: "text", text: "two images" }, IMAGE, detailed]),
+		);
+		const imageOnlyId = sessionManager.appendMessage(userMessage([IMAGE]));
+
+		expect(session.getUserMessagesForBranching()).toEqual([
+			{ entryId: textOnlyId, text: "plain text", imageCount: 0 },
+			{ entryId: mixedId, text: "two images", imageCount: 2 },
+			{ entryId: imageOnlyId, text: "", imageCount: 1 },
+		]);
+		expect(await session.branch(mixedId)).toEqual({
+			selectedText: "two images",
+			selectedImages: [IMAGE, detailed],
+			cancelled: false,
+		});
+	});
 });

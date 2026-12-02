@@ -61,7 +61,8 @@ describe("the idle recap journal", () => {
 		manager.appendMessage({ role: "user", content: "fix the login form", timestamp: Date.now() });
 		manager.appendMessage(makeAssistantMessage());
 		await manager.flush();
-		manager.recordRecap(RECAP);
+		// Fura fork: recaps journal the leaf they summarize.
+		manager.recordRecap(RECAP, manager.getLeafId());
 		const journal = listSessionRecaps({ sessionIds: [manager.getSessionId()] }).map(recap => recap.recap);
 		await manager.close();
 		const session = { cwd: dirs.cwd, settings: Settings.isolated() } as unknown as ToolSession;

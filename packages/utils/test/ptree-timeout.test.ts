@@ -78,6 +78,92 @@ async function runSupervisor(prefix: string[], script: string, command: string[]
 	return { exitCode, stdout, stderr };
 }
 
+/**
+ * Spawns the dead-root probe: the root exits after the test pins its pipe-holding child, which keeps the pipe open
+ * and answers HTTP pings. Disposal stops the holder through its pinned identity.
+ */
+async function spawnPipeHolder({
+	detached = false,
+	timeout = 250,
+	pipe = "stdout",
+	output = "token",
+	exitCode = 0,
+}: {
+	detached?: boolean;
+	timeout?: number;
+	pipe?: "stdout" | "stderr";
+	output?: string;
+	exitCode?: number;
+} = {}) {
+	const ready = Promise.withResolvers<{ pid: number; port: number }>();
+	const probe = `${import.meta.dir}/fixtures/ptree-dead-root-probe.ts`;
+	const child = spawn([process.execPath, probe, JSON.stringify({ pipe, output, exitCode })], {
+		detached,
+		ipc(message) {
+			ready.resolve(message);
+		},
+	});
+	let descendant: Process | undefined;
+	// IPC drives readiness; a real watchdog bounds startup outside the test process.
+	const startupTimer = setTimeout(() => ready.reject(new Error("pipe holder startup timed out")), 2_000);
+	const cleanup = async () => {
+		clearTimeout(startupTimer);
+		try {
+			try {
+				if (child.proc.exitCode === null) child.proc.send("stop");
+			} finally {
+				await child.proc.exited;
+			}
+		} finally {
+			try {
+				if (descendant) {
+					descendant.killTree(9);
+					if (!(await descendant.waitForExit({ timeoutMs: 2_000 }))) {
+						throw new Error("owned pipe holder did not exit");
+					}
+				}
+			} finally {
+				child[Symbol.dispose]();
+			}
+		}
+	};
+	try {
+		if (detached && !onWindows && Process.fromPid(child.pid)?.groupId() !== child.pid) {
+			throw new Error("pipe holder root did not get its own process group");
+		}
+		const { pid, port } = await Promise.race([
+			ready.promise,
+			child.proc.exited.then(code => {
+				throw new Error(`pipe holder root exited during startup: ${code}`);
+			}),
+		]);
+		// The fixture blocks root exit until this identity and parentage are pinned.
+		const pinned = Process.fromPid(pid);
+		if (
+			!pinned ||
+			child.proc.exitCode !== null ||
+			pinned.ppid !== child.pid ||
+			pinned.status() !== ProcessStatus.Running
+		) {
+			throw new Error("pipe holder is not a running child of the owned root");
+		}
+		descendant = pinned;
+		clearTimeout(startupTimer);
+		const ping = async () => {
+			const response = await fetch(`http://127.0.0.1:${port}`, { signal: AbortSignal.timeout(1_000) });
+			return response.text();
+		};
+		expect(await ping()).toBe("alive");
+		child.attachTimeout(timeout);
+		child.proc.send("release");
+		await child.proc.exited;
+		return { child, descendant, ping, [Symbol.asyncDispose]: cleanup };
+	} catch (error) {
+		await cleanup();
+		throw error;
+	}
+}
+
 describe("ptree timeout", () => {
 	it("contains the lifecycle rejection when the caller does not observe exited", async () => {
 		const unhandled = new Set<unknown>();
@@ -112,6 +198,20 @@ describe("ptree timeout", () => {
 			await fs.chmod(launcher, 0o755);
 
 			const controller = new AbortController();
+			// Fura fork: ptree pins the root handle at spawn, so the controllable proxy must exist before spawning.
+			const nativeFromPid = Process.fromPid.bind(Process);
+			let controlledSubreaper: Process | undefined;
+			const fromPid = spyOn(Process, "fromPid").mockImplementation(pid => {
+				const pinned = nativeFromPid(pid);
+				if (!pinned) return pinned;
+				return new Proxy(pinned, {
+					get(target, key) {
+						const receiver = controlledSubreaper ?? target;
+						const value = Reflect.get(receiver, key);
+						return typeof value === "function" ? value.bind(receiver) : value;
+					},
+				});
+			});
 			using child = spawn([launcher], { signal: controller.signal, subreaper: true });
 			const cleanupProcesses: Process[] = [];
 			try {
@@ -154,10 +254,6 @@ describe("ptree timeout", () => {
 					killTree: () => killOnly(subreaper.pid),
 					terminate: () => Promise.resolve(killOnly(subreaper.pid) > 0),
 				} as unknown as Process;
-				const nativeFromPid = Process.fromPid.bind(Process);
-				const fromPid = spyOn(Process, "fromPid").mockImplementation(pid =>
-					pid === child.pid ? controlledSubreaper : nativeFromPid(pid),
-				);
 				try {
 					child.kill(new TimeoutError(1, ""), -1);
 					controller.abort("concurrent abort");
@@ -231,35 +327,36 @@ ${createLinuxSubreaperScript()}
 		expect(result.stdout).toBe("token");
 	});
 
+	// Fura fork: the detached group's pipe holder is an owned fixture, cleaned up by identity, since the deadline
+	// refuses to signal the unproven group after its root exits.
 	it.skipIf(onWindows).each(["text", "blob", "json", "arrayBuffer", "bytes"] as const)(
 		"rejects %s when the deadline fires after the root exits",
 		async outputMethod => {
-			using child = spawn(["/bin/sh", "-c", `sleep 30 2>/dev/null & printf '"token"'`], {
-				detached: true,
-				timeout: 250,
-			});
-			expect(await rejection(child[outputMethod]())).toBeInstanceOf(TimeoutError);
+			await using fixture = await spawnPipeHolder({ detached: true, output: '"token"' });
+			expect(await rejection(fixture.child[outputMethod]())).toBeInstanceOf(TimeoutError);
 		},
 	);
 
-	// POSIX: a detached group outlives its leader. Windows has no process groups, so the retained root handle must
-	// anchor the Toolhelp tree walk when the deadline expires.
-	it(`terminates a pipe-holding ${onWindows ? "descendant after the Windows root exits" : "detached group past the command deadline"}`, async () => {
-		const command = onWindows
-			? [process.execPath, `${import.meta.dir}/fixtures/ptree-dead-root-probe.ts`]
-			: ["/bin/sh", "-c", "sleep 30 & echo $!"];
-		await cleaningOrphan(async report => {
-			const result = await exec(command, {
-				detached: !onWindows,
-				timeout: 250,
-				allowNonZero: true,
-				allowAbort: true,
-			});
-			const orphanPid = Number.parseInt(result.stdout.trim(), 10);
-			report(orphanPid);
-			expect(result.exitError).toBeInstanceOf(TimeoutError);
-			expect(await runningAfter(orphanPid, 500)).toBe(false);
-		});
+	// Fura fork: replaces upstream's "terminates a pipe-holding detached group past the command deadline". An exited
+	// Unix root no longer proves its PGID belongs to this invocation, so cleanup is refused and the holder survives.
+	it.skipIf(onWindows)("refuses cleanup after a Unix root exits and leaves its pipe holder responding", async () => {
+		await using fixture = await spawnPipeHolder({ detached: true });
+		const result = await fixture.child.wait({ allowNonZero: true, allowAbort: true });
+
+		expect(result.exitError).toBeInstanceOf(TimeoutError);
+		expect(result.stdout).toBe("token");
+		expect(await fixture.ping()).toBe("alive");
+		expect(fixture.descendant.status()).toBe(ProcessStatus.Running);
+	});
+
+	// Windows has no process groups: the retained root handle anchors the Toolhelp tree walk after the root exits.
+	it.skipIf(!onWindows)("terminates a pipe-holding descendant after the Windows root exits", async () => {
+		await using fixture = await spawnPipeHolder();
+		const result = await fixture.child.wait({ allowNonZero: true, allowAbort: true });
+
+		expect(result.exitError).toBeInstanceOf(TimeoutError);
+		expect(await fixture.descendant.waitForExit({ timeoutMs: 500 })).toBe(true);
+		expect(fixture.descendant.status()).not.toBe(ProcessStatus.Running);
 	});
 
 	it.skipIf(onWindows)("throws NonZeroExitError by default when the child exits nonzero", async () => {
@@ -304,14 +401,11 @@ ${createLinuxSubreaperScript()}
 		});
 	});
 
+	// Fura fork: the deadline must not kill the unproven detached group; the owned holder is cleaned up by identity.
 	it.skipIf(onWindows)("preserves the timeout reason when nonzero normalization waits for stderr", async () => {
-		// The deadline kills the detached group while exit normalization awaits the drain; the timeout outranks exit 7.
-		const run = exec(["/bin/sh", "-c", "sleep 30 >&2 & exit 7"], {
-			detached: true,
-			timeout: 250,
-			allowNonZero: true,
-		});
-		expect(await rejection(run)).toBeInstanceOf(TimeoutError);
+		// Cleanup refusal must not replace the timeout with the earlier exit code.
+		await using fixture = await spawnPipeHolder({ detached: true, pipe: "stderr", exitCode: 7 });
+		expect(await rejection(fixture.child.wait({ allowNonZero: true }))).toBeInstanceOf(TimeoutError);
 	});
 });
 

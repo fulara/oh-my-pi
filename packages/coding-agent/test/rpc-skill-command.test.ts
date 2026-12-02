@@ -1,30 +1,45 @@
-import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, mock, test, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { Agent } from "@oh-my-pi/pi-agent-core";
 import type { ImageContent } from "@oh-my-pi/pi-ai";
-import { createMockModel, type MockModel } from "@oh-my-pi/pi-ai/providers/mock";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
+import type { MockModel } from "@oh-my-pi/pi-ai/providers/mock";
 import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
 import { buildSkillPromptMessage, renderSkillPromptMessage } from "@oh-my-pi/pi-coding-agent/extensibility/skills";
 import {
 	dispatchRpcSkillPrompt,
 	type RpcSkillCommandSession,
+	runRpcSkillCommand,
 	tryRunRpcSkillCommand,
 } from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-mode";
 import {
 	RpcExtensionUserMessageTracker,
 	RpcPromptResults,
 } from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-prompt-results";
-import { SKILL_PROMPT_MESSAGE_TYPE } from "@oh-my-pi/pi-coding-agent/session/messages";
+import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
+import {
+	type CustomMessage,
+	SKILL_PROMPT_MESSAGE_TYPE,
+	type SkillPromptDetails,
+} from "@oh-my-pi/pi-coding-agent/session/messages";
+import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
+import { ReadTool } from "@oh-my-pi/pi-coding-agent/tools/read";
 import { removeWithRetries, Snowflake } from "@oh-my-pi/pi-utils";
+import { useSessionHarness } from "./helpers/agent-session-9";
 
 type PromptCustomMessage = RpcSkillCommandSession["promptCustomMessage"];
 
 const BODY = "Review the supplied code carefully.";
 const image = { type: "image" as const, data: "fake-png", mimeType: "image/png" };
+const RED_PNG_BASE64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC";
+const BLUE_PNG_BASE64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYPgPAAEDAQAIicLsAAAAAElFTkSuQmCC";
+const harness = useSessionHarness();
+
+async function attachmentImage(data: string): Promise<ImageContent> {
+	// Stay inside the model's no-resize bounds so byte/order loss is observable.
+	const bytes = await new Bun.Image(Buffer.from(data, "base64")).resize(200, 200, { filter: "nearest" }).png().bytes();
+	return { type: "image", mimeType: "image/png", data: Buffer.from(bytes).toBase64() };
+}
 
 let dir: string;
 let skillPath: string;
@@ -235,10 +250,8 @@ describe("dispatchRpcSkillPrompt", () => {
 		expect(await dispatch(session, { images: [image] })).toEqual({ agentInvoked: true });
 		expect(calls[0]?.[0].content).toEqual([{ type: "text", text: expect.stringContaining(BODY) }, image]);
 	});
+	// Fura fork: RPC skill prompts carry the client's message identity through queueing and reload.
 	test("persists exact client identities for consumed embedded skill prompts and duplicate queued skills", async () => {
-		const dir = await fs.mkdtemp(path.join(os.tmpdir(), `omp-rpc-skill-identity-${Snowflake.next()}-`));
-		const skillPath = path.join(dir, "SKILL.md");
-		await Bun.write(skillPath, "---\nname: reviewer\ndescription: Review code\n---\n\nReview the supplied code.\n");
 		const images = await Promise.all([
 			attachmentImage(
 				"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII=",
@@ -252,23 +265,10 @@ describe("dispatchRpcSkillPrompt", () => {
 			baseDir: dir,
 			source: "project",
 		};
-		const authStorage = await AuthStorage.create(":memory:");
-		authStorage.keys.setRuntime("anthropic", "test-key");
-		const model = getBundledModel("anthropic", "claude-sonnet-4-5")!;
-		const mock = createMockModel({
-			responses: [{ content: ["Initial answer"] }, { content: ["Queued work consumed"] }],
-		});
 		const sessionManager = SessionManager.create(dir, path.join(dir, "sessions"));
-		const session = new AgentSession({
-			agent: new Agent({
-				getApiKey: () => "test-key",
-				initialState: { model, systemPrompt: ["Test"], tools: [] },
-				streamFn: mock.stream,
-				convertToLlm,
-			}),
+		const { session, mock } = harness.create({
+			mock: { responses: [{ content: ["Initial answer"] }, { content: ["Queued work consumed"] }] },
 			sessionManager,
-			settings: Settings.isolated({ "compaction.enabled": false }),
-			modelRegistry: new ModelRegistry(authStorage, path.join(dir, "models.yml")),
 			skills: [skill],
 			skillsSettings: { enableSkillCommands: true },
 		});
@@ -398,16 +398,13 @@ describe("dispatchRpcSkillPrompt", () => {
 			}
 		} finally {
 			await session.dispose();
-			authStorage.close();
-			await removeWithRetries(dir);
 		}
 	});
 });
 
+// Fura fork: RPC skill images stay readable as `attachment://` images after the turn idles.
 describe("RPC skill attachment reads after idle", () => {
-	let dir: string;
 	let session: AgentSession;
-	let authStorage: AuthStorage;
 	let mock: MockModel;
 	let readTool: ReadTool;
 	let red: ImageContent;
@@ -416,17 +413,7 @@ describe("RPC skill attachment reads after idle", () => {
 	let results: RpcPromptResults;
 
 	beforeEach(async () => {
-		dir = await fs.mkdtemp(path.join(os.tmpdir(), `omp-rpc-skill-attachments-${Snowflake.next()}-`));
-		const skillPath = path.join(dir, "SKILL.md");
-		await Bun.write(
-			skillPath,
-			"---\nname: reviewer\ndescription: Review images\n---\n\nInspect the supplied images.\n",
-		);
 		[red, blue] = await Promise.all([attachmentImage(RED_PNG_BASE64), attachmentImage(BLUE_PNG_BASE64)]);
-		authStorage = await AuthStorage.create(":memory:");
-		authStorage.keys.setRuntime("anthropic", "test-key");
-		const model = getBundledModel("anthropic", "claude-sonnet-4-5")!;
-		mock = createMockModel({ handler: { content: ["Done"] } });
 		errors = [];
 		const settings = Settings.isolated({
 			"compaction.enabled": false,
@@ -434,21 +421,14 @@ describe("RPC skill attachment reads after idle", () => {
 			"images.describeForTextModels": false,
 		});
 		const sessionManager = SessionManager.create(dir, path.join(dir, "sessions"));
-		session = new AgentSession({
-			agent: new Agent({
-				getApiKey: () => "test-key",
-				initialState: { model, systemPrompt: ["Test"], tools: [] },
-				streamFn: mock.stream,
-				convertToLlm,
-			}),
+		({ session, mock } = harness.create({
 			sessionManager,
 			settings,
-			modelRegistry: new ModelRegistry(authStorage, path.join(dir, "models.yml")),
 			skills: [
-				{ name: "reviewer", description: "Review images", filePath: skillPath, baseDir: dir, source: "project" },
+				{ name: "reviewer", description: "Review code", filePath: skillPath, baseDir: dir, source: "project" },
 			],
 			skillsSettings: { enableSkillCommands: true },
-		});
+		}));
 		results = new RpcPromptResults(session, () => {});
 		session.subscribe(event => results.observe(event));
 		readTool = new ReadTool({
@@ -458,15 +438,13 @@ describe("RPC skill attachment reads after idle", () => {
 			sessionManager,
 			getSessionFile: () => sessionManager.getSessionFile() ?? null,
 			getSessionSpawns: () => "*",
-			getActiveModel: () => model,
+			getActiveModel: () => session.model,
 			getImageAttachments: () => session.getImageAttachments(),
 		});
 	});
 
 	afterEach(async () => {
 		await session?.dispose();
-		authStorage?.close();
-		await removeWithRetries(dir);
 	});
 
 	async function dispatch(images?: ImageContent[]): Promise<void> {

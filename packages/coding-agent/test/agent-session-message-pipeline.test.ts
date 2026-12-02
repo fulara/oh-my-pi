@@ -957,11 +957,11 @@ describe("AgentSession message pipeline", () => {
 		expect(options[2]?.sessionId).not.toBe(options[0]?.sessionId);
 		for (const option of options) expect(option?.sessionId).toStartWith(`${session.sessionId}:side:`);
 		expect(options[0]?.maxTokens).toBe(321);
-		// Fura pins the main context at BTW start; upstream follow-ups append
-		// their own history without replacing that snapshot with the live session.
+		// Fura fork: BTW pins the main context at start; follow-ups append their
+		// own history without replacing that snapshot with the live session.
 		const baseMessages: AgentMessage[] = [{ role: "user", content: "Pinned main question", timestamp: 1 }];
 		await session.runEphemeralTurn({ promptText: "Detached followup?", baseMessages, history });
-		const detached = contexts[3]!;
+		const detached = side.contexts[3]!;
 		expect(getConvertedUserText(detached.messages[0])).toBe("Pinned main question");
 		expect(detached.messages.map(message => message.role)).toEqual([
 			"user",
