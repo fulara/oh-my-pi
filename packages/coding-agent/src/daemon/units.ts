@@ -20,14 +20,7 @@ import { TextTap } from "../job-widgets/text-tap";
 import { resolveDaemonSpawnOptions } from "../launch/spawn-options";
 import { TerminalLines } from "../launch/terminal-lines";
 import { TerminalReplay, type TerminalReplayRead } from "../launch/terminal-output";
-import {
-	adoptChild,
-	isSameProcess,
-	pinIdentity,
-	pinOwnChild,
-	processStartTime,
-	spawnManagedChild,
-} from "./children";
+import { adoptChild, isSameProcess, pinIdentity, pinOwnChild, processStartTime, spawnManagedChild } from "./children";
 import type { DaemonModule, ManagedChild, ModuleClient, ModuleContext, ModuleTunnel, ModuleUnit } from "./module";
 import { moduleStateDir, unitLogDir } from "./paths";
 import {
@@ -1615,6 +1608,8 @@ export class UnitTable {
 		snapshot.state = "running";
 		snapshot.pids = [pid];
 		entry.pidStartedAt = target.startTime() ?? undefined;
+		// Fura fork: the adopted process is pinned here; stops and restarts signal only this identity.
+		entry.pidIdentity = target.identity();
 		snapshot.startedAt = entry.pidStartedAt ?? snapshot.createdAt;
 		const files = processOutputFiles(pid);
 		const output = files.stdout ?? files.stderr;
@@ -1635,6 +1630,7 @@ export class UnitTable {
 		await this.#supersedeProc(entry, existing, true);
 		entry.procRuntime = {
 			launch: 1,
+			process: target,
 			stopRequested: false,
 			logReady: true,
 			portReady: true,
@@ -2428,7 +2424,8 @@ export class UnitTable {
 			this.#markUnverified(entry, "no pinned process identity to stop it with");
 			return;
 		} else if (runtime.process) {
-			await runtime.process.terminate({ group: true, gracefulMs: timeoutMs, timeoutMs: timeoutMs + 1_000 });
+			if (entry.snapshot.adopted) await terminateAdopted(runtime.process, timeoutMs);
+			else await runtime.process.terminate({ group: true, gracefulMs: timeoutMs, timeoutMs: timeoutMs + 1_000 });
 		} else if (entry.snapshot.pids.length > 0) {
 			this.#markUnverified(entry, "no verified process identity to stop it with");
 			return;

@@ -1329,9 +1329,17 @@ impl TerminationTargets {
 		let Ok(table) = proc::list() else {
 			return;
 		};
+		// Fura fork: upstream's self-group guard widened to the host's protected
+		// (self and ancestor) groups, decided once per recorded group.
+		let groups: Vec<i32> = self
+			.pgids
+			.iter()
+			.copied()
+			.filter(|&pgid| !is_protected_process_group(pgid))
+			.collect();
 		let mut roots: Vec<proc::ProcInfo> = table
 			.iter()
-			.filter(|p| self.pgids.contains(&p.pgid) && !is_self_process_group(p.pgid))
+			.filter(|p| groups.contains(&p.pgid))
 			.cloned()
 			.collect();
 		for process in &self.processes {

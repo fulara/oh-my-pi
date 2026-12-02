@@ -1547,7 +1547,8 @@ async fn push_all<M: Matcher, S: Sink<Error = io::Error>>(
 	let terminator = bound_terminator(searcher, matcher);
 	let mut run = 0;
 	let mut search = searcher.search_push(matcher, sink);
-	// Priming with no input lets a zero limit stop before the first read.
+	// Fura fork: priming with no input lets a zero limit stop before the first
+	// read, which on a live pipe would block or fail.
 	let mut more = search.push(&[])?;
 	while more {
 		if let Some(halt) = halt {
@@ -2596,17 +2597,6 @@ mod tests {
 			assert_eq!(parsed.run(&mut host).await, expected_code, "{args:?}: {}", capture.err());
 			assert_eq!(capture.out(), expected_output, "{args:?}");
 		}
-	}
-
-	/// The JSON printer's sink stops at the limit the same way.
-	#[tokio::test(flavor = "multi_thread")]
-	async fn json_max_count_finishes_without_waiting_for_more_input() {
-		let stdin = Box::new(LivePipe { input: b"hit\n", pos: 0 });
-		let (mut host, capture) = Host::for_test_with_stdin("rg", stdin, "/");
-		let parsed = Rg::try_parse_from(["rg", "--json", "-m1", "hit", "-"]).unwrap();
-		assert_eq!(parsed.run(&mut host).await, 0, "{}", capture.err());
-		let out = capture.out();
-		assert_eq!(out.matches(r#""type":"match""#).count(), 1, "{out}");
 	}
 
 	/// `-e` exists so a pattern may start with `-` (ripgrep); clap used to

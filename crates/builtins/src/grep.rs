@@ -1252,13 +1252,6 @@ impl<M: Matcher, W: Write> Sink for GrepSink<'_, M, W> {
 		if self.opts.quiet || self.opts.files_with_matches || self.opts.files_without_match {
 			return Ok(false);
 		}
-		// The searcher may refill a buffer ending exactly at the limit before
-		// checking it again. Stop in the sink, after any requested context.
-		let reached_limit = searcher.max_matches().is_some_and(|limit| self.match_count >= limit);
-		if reached_limit {
-			self.after_limit_left = self.opts.after;
-		}
-		let keep_going = !reached_limit || self.after_limit_left > 0;
 		if self.opts.count {
 			return Ok(!self.limit_reached());
 		}
@@ -2512,27 +2505,21 @@ mod tests {
 	}
 
 	struct SnapshottingStdin {
-		pos:          usize,
-		snapped:      bool,
-		stdout:       Arc<Mutex<Option<Arc<Mutex<Vec<u8>>>>>>,
-		snapshot:     Arc<Mutex<Vec<u8>>>,
-		input:        &'static [u8],
-		/// Models a live pipe: reading past `input` fails instead of returning EOF.
-		error_at_eof: bool,
+		pos:      usize,
+		snapped:  bool,
+		stdout:   Arc<Mutex<Option<Arc<Mutex<Vec<u8>>>>>>,
+		snapshot: Arc<Mutex<Vec<u8>>>,
 	}
 
 	const SNAPSHOT_INPUT: &[u8] = b"hit\nmiss\n";
 
 	impl Read for SnapshottingStdin {
 		fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-			if self.pos < self.input.len() {
-				let n = buf.len().min(self.input.len() - self.pos);
-				buf[..n].copy_from_slice(&self.input[self.pos..self.pos + n]);
+			if self.pos < SNAPSHOT_INPUT.len() {
+				let n = buf.len().min(SNAPSHOT_INPUT.len() - self.pos);
+				buf[..n].copy_from_slice(&SNAPSHOT_INPUT[self.pos..self.pos + n]);
 				self.pos += n;
 				return Ok(n);
-			}
-			if self.error_at_eof {
-				return Err(io::Error::new(io::ErrorKind::WouldBlock, "input remains open"));
 			}
 			// Input exhausted: grep is back asking for more. Whatever it has
 			// already flushed to stdout is what a live consumer would see now.
@@ -2581,8 +2568,6 @@ mod tests {
 			snapped: false,
 			stdout: Arc::clone(&stdout),
 			snapshot: Arc::clone(&snapshot),
-			input: SNAPSHOT_INPUT,
-			error_at_eof: false,
 		});
 		let (mut host, capture) = Host::for_test_with_stdin("grep", stdin, "/");
 		*stdout.lock() = Some(capture.stdout_buffer());

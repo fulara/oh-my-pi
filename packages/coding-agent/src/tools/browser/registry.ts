@@ -1,5 +1,14 @@
 import * as path from "node:path";
-import { errorMessage, isCompiledBinary, logger, postmortem, untilAborted, workerHostEntry } from "@oh-my-pi/pi-utils";
+import { Process } from "@oh-my-pi/pi-natives";
+import {
+	errorMessage,
+	isCompiledBinary,
+	logger,
+	postmortem,
+	untilAborted,
+	withTimeout,
+	workerHostEntry,
+} from "@oh-my-pi/pi-utils";
 import type { Subprocess } from "bun";
 import type { Browser, ConnectOptions } from "puppeteer-core";
 import { ToolAbortError, ToolError } from "../tool-errors";
@@ -8,7 +17,10 @@ import {
 	findFreeCdpPort,
 	findReusableCdp,
 	gracefulKillTreeOnce,
+	killTreeOnce,
 	normalizeAppArgs,
+	spawnBrowserApplication,
+	waitForBrowserProcessExit,
 	waitForCdp,
 } from "./attach";
 import { type CmuxKind, CmuxUnavailableError } from "./cmux/rpc";
@@ -74,6 +86,10 @@ export interface PuppeteerBrowserHandle extends BrowserHandleCommon {
 	/** Lease on the shared Chromium daemon unit this handle uses; released on dispose. */
 	daemonLease?: UnitLease;
 	subprocess?: Subprocess;
+	/** Birth-pinned identity for a process this host actually launched; absent for borrowed/daemon browsers. */
+	ownedProcess?: Process;
+	/** Exit notification from the original runtime child, captured with the birth identity. */
+	ownedProcessExited?: Promise<number | void>;
 	stealth: StealthState;
 }
 
@@ -125,6 +141,8 @@ function hasExited(subprocess: Subprocess): boolean {
 /** An application omp spawned whose last tab closed without `kill`: still omp's to reattach to and to terminate. */
 interface ParkedSpawnedApp {
 	subprocess: Subprocess;
+	/** Fura fork: birth-pinned identity; the parked app is terminated only through it. */
+	ownedProcess: Process;
 	cdpUrl: string;
 	ownerId?: string;
 }
@@ -155,9 +173,12 @@ function parkSpawnedApp(key: string, app: ParkedSpawnedApp): void {
 
 async function killSpawnedApp(app: ParkedSpawnedApp): Promise<void> {
 	if (hasExited(app.subprocess)) return;
-	await gracefulKillTreeOnce(app.subprocess.pid).catch(err => {
+	try {
+		await gracefulKillTreeOnce(app.ownedProcess);
+		await waitForBrowserProcessExit(app.ownedProcess, app.subprocess.exited);
+	} catch (err) {
 		logger.debug("Failed to kill spawned browser app", { pid: app.subprocess.pid, error: errorMessage(err) });
-	});
+	}
 }
 
 /**
@@ -194,6 +215,8 @@ async function adoptParkedSpawnedApp(
 			cdpUrl: parked.cdpUrl,
 			pid: parked.subprocess.pid,
 			subprocess: parked.subprocess,
+			ownedProcess: parked.ownedProcess,
+			ownedProcessExited: parked.subprocess.exited,
 		});
 	} catch (err) {
 		logger.debug("Parked spawned app no longer answers CDP; relaunching", {
@@ -402,26 +425,28 @@ async function openSpawnedHandle(
 	let cdpUrl: string;
 	let pid: number;
 	let subprocess: Subprocess | undefined;
+	let ownedProcess: Process | undefined;
 	if (reused) {
 		logger.debug("Reusing existing CDP endpoint for attach", { exe, pid: reused.pid, cdpUrl: reused.cdpUrl });
 		({ cdpUrl, pid } = reused);
 	} else {
 		const port = await findFreeCdpPort();
 		const launchArgs = [...buildSpawnArgs(exe, appArgs), `--remote-debugging-port=${port}`];
-		const child = Bun.spawn([exe, ...launchArgs], {
-			cwd: opts.cwd,
-			stdout: "ignore",
-			stderr: "ignore",
-			stdin: "ignore",
-		});
-		child.unref();
-		subprocess = child;
-		pid = child.pid;
+		// Fura fork: pinned at spawn; every later kill goes through this identity only.
+		({ subprocess, ownedProcess } = spawnBrowserApplication([exe, ...launchArgs], opts.cwd));
+		pid = subprocess.pid;
 		cdpUrl = `http://127.0.0.1:${port}`;
 		try {
 			await waitForCdp(cdpUrl, 30_000, opts.signal);
 		} catch (err) {
-			await gracefulKillTreeOnce(child.pid).catch(() => undefined);
+			try {
+				await gracefulKillTreeOnce(ownedProcess);
+				await waitForBrowserProcessExit(ownedProcess, subprocess.exited);
+			} catch (cleanupError) {
+				throw new ToolError(
+					`Failed to attach to ${path.basename(exe)} on ${cdpUrl}: ${errorMessage(err)}; ${errorMessage(cleanupError)}`,
+				);
+			}
 			if (err instanceof ToolAbortError || (err instanceof Error && err.name === "AbortError")) throw err;
 			throw new ToolError(`Failed to attach to ${path.basename(exe)} on ${cdpUrl}: ${(err as Error).message}`);
 		}
@@ -430,10 +455,52 @@ async function openSpawnedHandle(
 	try {
 		browser = await connectCdp({ browserURL: cdpUrl });
 	} catch (err) {
-		if (subprocess) await gracefulKillTreeOnce(subprocess.pid);
+		if (ownedProcess && subprocess) {
+			try {
+				await gracefulKillTreeOnce(ownedProcess);
+				await waitForBrowserProcessExit(ownedProcess, subprocess.exited);
+			} catch (cleanupError) {
+				throw new ToolError(
+					`Connected to ${cdpUrl} but puppeteer.connect failed: ${errorMessage(err)}; ${errorMessage(cleanupError)}`,
+				);
+			}
+		}
 		throw new ToolError(`Connected to ${cdpUrl} but puppeteer.connect failed: ${(err as Error).message}`);
 	}
-	return puppeteerHandle(kind, browser, { cdpUrl, pid, subprocess });
+	return puppeteerHandle(kind, browser, {
+		cdpUrl,
+		pid,
+		subprocess,
+		ownedProcess,
+		ownedProcessExited: subprocess?.exited,
+	});
+}
+
+/**
+ * Fura fork: pin a process-local headless launch while Node still holds it as this host's unreaped child, so cleanup
+ * never reopens its PID. An unpinnable launch is refused and reported, keeping its profile.
+ */
+function pinLaunchedBrowser(
+	browser: Browser,
+	userDataDir: string | undefined,
+): Pick<PuppeteerBrowserHandle, "pid" | "ownedProcess" | "ownedProcessExited"> {
+	const child = browser.process();
+	let ownedProcess: Process | null;
+	try {
+		ownedProcess = child?.pid === undefined ? null : Process.fromPid(child.pid);
+	} catch (error) {
+		const message = `Cannot pin locally launched browser (PID ${child?.pid ?? "unavailable"}); cleanup refused and the resource may still be running. Profile retained at ${userDataDir ?? "(caller-owned)"}: ${errorMessage(error)}`;
+		logger.warn(message, { pid: child?.pid, userDataDir });
+		throw new ToolError(message);
+	}
+	if (!ownedProcess || ownedProcess.ppid !== process.pid || child?.exitCode !== null || child.signalCode !== null) {
+		const message = `Cannot establish ownership of locally launched browser (PID ${child?.pid ?? "unavailable"}); cleanup refused and the resource may still be running. Profile retained at ${userDataDir ?? "(caller-owned)"}.`;
+		logger.warn(message, { pid: child?.pid, userDataDir });
+		throw new ToolError(message);
+	}
+	const exited = Promise.withResolvers<void>();
+	child.once("exit", () => exited.resolve());
+	return { pid: child.pid, ownedProcess, ownedProcessExited: exited.promise };
 }
 
 async function openBrowserHandle(kind: BrowserKind, opts: AcquireBrowserOptions): Promise<BrowserHandle> {
@@ -466,7 +533,11 @@ async function openBrowserHandle(kind: BrowserKind, opts: AcquireBrowserOptions)
 				viewport: opts.viewport,
 				insecure: kind.insecure,
 			});
-			return puppeteerHandle(kind, browser, { wsEndpoint, pid: browser.process()?.pid, userDataDir });
+			return puppeteerHandle(kind, browser, {
+				wsEndpoint,
+				userDataDir,
+				...pinLaunchedBrowser(browser, userDataDir),
+			});
 		}
 		case "connected": {
 			const cdpUrl = normalizeConnectedCdpUrl(kind.cdpUrl);
@@ -516,9 +587,29 @@ async function disposeBrowserHandle(handle: BrowserHandle, opts: ReleaseBrowserO
 		return;
 	}
 	if (kind === "headless") {
-		if (handle.browser.connected) {
-			await closeLaunchedBrowser({ browser: handle.browser, userDataDir: handle.userDataDir });
+		// Fura fork: a local launch is closed or killed only through its birth-pinned identity, with the original
+		// child's exit as proof; the profile is kept when that proof is missing.
+		const { ownedProcess, ownedProcessExited } = handle;
+		if (!ownedProcess || !ownedProcessExited) {
+			throw new ToolError(
+				`Headless browser cleanup refused (PID ${handle.pid ?? "unavailable"}): missing birth-pinned identity or original child exit notification; the resource may still be running. Profile retained at ${handle.userDataDir ?? "(caller-owned)"}.`,
+			);
 		}
+		if (handle.userDataDir) {
+			// An omp-owned profile is deleted next, so a graceful shutdown saves nothing; some
+			// builds never finish one (Chrome for Testing 150 on macOS 27). Kill the pinned tree.
+			await killTreeOnce(ownedProcess);
+		} else if (handle.browser.connected) {
+			try {
+				await withTimeout(handle.browser.close(), HEADLESS_CLOSE_TIMEOUT_MS, "Timed out closing headless browser");
+			} catch (err) {
+				logger.debug("Failed to close headless browser; terminating owned tree", { error: errorMessage(err) });
+				await gracefulKillTreeOnce(ownedProcess);
+			}
+		} else {
+			await gracefulKillTreeOnce(ownedProcess);
+		}
+		await waitForBrowserProcessExit(ownedProcess, ownedProcessExited);
 		// OMP owns the profile directory (our explicit --user-data-dir disables puppeteer's cleanup); tolerant of the
 		// Windows lock-held window (issue #7058).
 		if (handle.userDataDir) await removeUserDataDir(handle.userDataDir);
@@ -532,15 +623,26 @@ async function disposeBrowserHandle(handle: BrowserHandle, opts: ReleaseBrowserO
 	}
 	disconnect(handle, "spawned");
 	// A discovered CDP PID is borrowed, not ours to kill on close or abort.
-	const { subprocess, cdpUrl } = handle;
+	const { subprocess, cdpUrl, ownedProcess } = handle;
 	if (!subprocess || hasExited(subprocess)) return;
+	// Fura fork: a spawned app is signalled, parked for a later kill, or killed only through its birth-pinned identity.
+	if (!ownedProcess || ownedProcess.pid !== subprocess.pid) {
+		const message = `Spawned browser cleanup refused (PID ${subprocess.pid}): missing or mismatched birth-pinned process identity; the resource may still be running.`;
+		if (opts.kill) throw new ToolError(message);
+		logger.warn(message, { pid: subprocess.pid });
+		return;
+	}
 	if (opts.kill) {
-		await gracefulKillTreeOnce(subprocess.pid);
+		await gracefulKillTreeOnce(ownedProcess);
+		await waitForBrowserProcessExit(ownedProcess, subprocess.exited);
 		return;
 	}
 	// Left running for reattach, but still omp's: its session's end or process exit terminates it (issue #15953).
-	if (cdpUrl) parkSpawnedApp(handle.key, { subprocess, cdpUrl, ownerId: opts.ownerId });
-	else await gracefulKillTreeOnce(subprocess.pid);
+	if (cdpUrl) parkSpawnedApp(handle.key, { subprocess, ownedProcess, cdpUrl, ownerId: opts.ownerId });
+	else {
+		await gracefulKillTreeOnce(ownedProcess);
+		await waitForBrowserProcessExit(ownedProcess, subprocess.exited);
+	}
 }
 
 /**

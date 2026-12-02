@@ -257,6 +257,9 @@ struct Spawn {
 	/// [`crate::sys::proc::now`] when the engine let go of it, read while it
 	/// was still unreaped ([`Tracked`]); `None` while the engine holds it.
 	released: Option<u64>,
+	/// Fura fork: its kernel start time, read at spawn while unreaped. Signals
+	/// reach it only while its pid still names this process ([`running`]).
+	start:    Option<u64>,
 }
 
 impl SpawnLog {
@@ -272,6 +275,7 @@ impl SpawnLog {
 			group:    child.pgid(),
 			detached: lineage.detached,
 			released: None,
+			start:    start_time(child.pid()),
 		});
 		#[cfg(unix)]
 		if !lineage.detached {
@@ -313,7 +317,7 @@ impl SpawnLog {
 			.lock()
 			.spawns
 			.iter()
-			.filter(|s| labels.contains(&s.label) && running(s.pid))
+			.filter(|s| labels.contains(&s.label) && running(s.pid, s.start))
 			.map(|s| s.pid)
 			.collect()
 	}
@@ -485,7 +489,9 @@ const fn start_time(_pid: u32) -> Option<u64> {
 }
 
 /// Whether `pid` still runs as the process pinned at spawn (exited but
-/// unreaped counts as gone; a reused pid has another start time).
+/// unreaped counts as gone; a reused pid has another start time). Fura fork:
+/// a released external's pid may be reused, and `timeout` signals what this
+/// returns (and its group) by pid.
 #[cfg(unix)]
 fn running(pid: u32, start: Option<u64>) -> bool {
 	let Some(start) = start else {
@@ -900,7 +906,7 @@ mod tests {
 
 	/// `timeout -k` escalates only to the very external it spawned: an entry
 	/// whose start time no longer matches (a reused pid) or was never pinned is
-	/// not live, so no KILL can reach an unrelated process.
+	/// not live, so no signal can reach an unrelated process.
 	#[cfg(unix)]
 	#[test]
 	fn spawn_log_escalates_only_to_the_pinned_external() {
@@ -909,15 +915,28 @@ mod tests {
 			.spawn()
 			.expect("spawn disposable external");
 		let pid = child.id();
+		let start = start_time(pid).expect("start pinned while unreaped");
 		let log = SpawnLog::default();
-		log.record(Lineage { label: 7, ..Lineage::default() }, pid);
+		let set = |starts: &[Option<u64>]| {
+			log.0.lock().spawns = starts
+				.iter()
+				.map(|&start| Spawn {
+					label: 7,
+					pid,
+					group: None,
+					detached: false,
+					released: None,
+					start,
+				})
+				.collect();
+		};
+		set(&[Some(start)]);
 		assert_eq!(log.live(&[7]), vec![pid], "a pinned, running external is live");
-		let start = log.0.lock()[0].2.expect("start pinned while unreaped");
-		*log.0.lock() = vec![(7, pid, Some(start.wrapping_add(1))), (7, pid, None)];
+		set(&[Some(start.wrapping_add(1)), None]);
 		assert!(log.live(&[7]).is_empty(), "a mismatched or unpinned identity is refused");
 		child.kill().expect("end disposable external");
 		child.wait().expect("reap disposable external");
-		*log.0.lock() = vec![(7, pid, Some(start))];
+		set(&[Some(start)]);
 		assert!(log.live(&[7]).is_empty(), "a reaped external is gone");
 	}
 

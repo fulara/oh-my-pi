@@ -158,6 +158,9 @@ enum ControlMessage {
 		rows: u16,
 	},
 	Kill,
+	/// Fura fork: deliver one signal to the pinned child tree without ending the
+	/// run.
+	Signal(i32),
 	/// The run's cancel token fired (abort signal or timeout).
 	Cancelled {
 		timed_out: bool,
@@ -413,6 +416,14 @@ impl PtySession {
 		self.send_control(ControlMessage::Kill)
 	}
 
+	/// Send `signal` to the PTY command's tree through the identity pinned
+	/// when it was spawned or adopted, never by a PID or process-group lookup
+	/// (Fura fork). The run keeps going; its exit is reported as usual.
+	#[napi]
+	pub fn signal(&self, signal: i32) -> Result<()> {
+		self.send_control(ControlMessage::Signal(signal))
+	}
+
 	/// Stop reading output without closing the master. Resolves once every
 	/// chunk read before the pause has been delivered to `onChunk`, including
 	/// partial UTF-8 held by the decoder (flushed lossily); unread bytes stay in
@@ -566,14 +577,6 @@ impl PtyMaster {
 		}
 		#[cfg(windows)]
 		let _ = self.0.resize(cols, rows);
-	}
-
-	#[cfg(unix)]
-	fn process_group_leader(&self) -> Option<i32> {
-		use std::os::fd::AsRawFd;
-		// SAFETY: tcgetpgrp on the owned master fd.
-		let pgid = unsafe { libc::tcgetpgrp(self.0.as_raw_fd()) };
-		(pgid > 0).then_some(pgid)
 	}
 }
 
@@ -1015,14 +1018,17 @@ impl Drop for GateGuard<'_> {
 
 /// Everything [`drive_pty`] needs from a spawned or adopted PTY child.
 struct PtyIo {
-	master:    PtyMaster,
+	master:       PtyMaster,
 	/// Output side of the master. Unix polls it alongside the pause wakeup
 	/// before each read.
-	reader:    File,
-	writer:    File,
-	child_pid: Option<i32>,
+	reader:       File,
+	writer:       File,
+	child_pid:    Option<i32>,
+	/// The child's identity, pinned while it was still unreaped: the only
+	/// signal authority of the run (Fura fork).
+	pinned_child: Option<omp_shell::proctree::Process>,
 	/// Blocks until the child exits; returns its exit code.
-	wait:      Box<dyn FnOnce() -> std::io::Result<i32> + Send>,
+	wait:         Box<dyn FnOnce() -> std::io::Result<i32> + Send>,
 }
 
 /// Drive an adopted master fd and child pid until the child exits.
@@ -1043,11 +1049,15 @@ fn run_adopted_sync(
 	};
 	let reader = clone("reader")?;
 	let writer = clone("writer")?;
+	// The adopted child stays this process's unreaped child until `wait` below
+	// reaps it.
+	let pinned_child = omp_shell::proctree::Process::from_pid(pid);
 	let io = PtyIo {
 		master: PtyMaster(fd),
 		reader,
 		writer,
 		child_pid: Some(pid),
+		pinned_child,
 		wait: Box::new(move || wait_pid_exit_code(pid)),
 	};
 	drive_pty(io, on_chunk, control_tx, control_rx, ct, handles)
@@ -1159,6 +1169,9 @@ fn run_pty_sync(
 	let child_process_id = process.pid();
 
 	let child_pid = i32::try_from(child_process_id).ok();
+	// Fura fork: pin before `on_start` (or anything else) can observe or reap
+	// the spawned child.
+	let pinned_child = child_pid.and_then(omp_shell::proctree::Process::from_pid);
 	if let Some(callback) = on_start.as_ref() {
 		callback.call(Ok(child_process_id), ThreadsafeFunctionCallMode::NonBlocking);
 	}
@@ -1189,6 +1202,7 @@ fn run_pty_sync(
 			reader,
 			writer,
 			child_pid,
+			pinned_child,
 			wait: Box::new(move || child.wait().map(|status| status.code().unwrap_or(1))),
 		}
 	};
@@ -1204,6 +1218,7 @@ fn run_pty_sync(
 			reader,
 			writer,
 			child_pid,
+			pinned_child,
 			wait: Box::new(move || {
 				process
 					.wait()
@@ -1224,7 +1239,7 @@ fn drive_pty(
 	ct: task::CancelToken,
 	handles: &Mutex<PtyHandles>,
 ) -> Result<PtyRunResult> {
-	let PtyIo { master, mut reader, mut writer, child_pid, wait } = io;
+	let PtyIo { master, mut reader, mut writer, child_pid, pinned_child, wait } = io;
 	#[cfg(unix)]
 	let gate = Arc::new(
 		OutputGate::new()
@@ -1317,17 +1332,11 @@ fn drive_pty(
 		let _ = reader_tx.send(ReaderEvent::Done);
 	});
 
-	// Pin the kill targets before the waiter thread can reap the child: after
-	// the reap its pid may be recycled, and a pid-only signal (a lookup at
-	// cancellation time, or a cloned killer handle) would hit whatever
-	// process took it (#4605). The child is only ever signalled through
-	// `pinned_child`.
+	// The child is only ever signalled through `pinned_child`, captured before
+	// the waiter thread can reap it: after the reap its pid may be recycled
+	// (#4605). Fura fork: the terminal's foreground group (`tcgetpgrp`) is not
+	// signal authority either; the pinned child's family covers its groups.
 	let mut targets = ps::TerminationTargets::new();
-	#[cfg(unix)]
-	if let Some(pgid) = master.process_group_leader().filter(|pgid| *pgid > 0) {
-		targets.add_pgid(pgid);
-	}
-	let pinned_child = child_pid.and_then(omp_shell::proctree::Process::from_pid);
 	if let Some(process) = &pinned_child {
 		targets.add_process(process.clone());
 	}
@@ -1409,6 +1418,10 @@ fn drive_pty(
 			Ok(ControlMessage::Kill) => {
 				cancelled = true;
 				true
+			},
+			Ok(ControlMessage::Signal(signal)) => {
+				targets.signal(signal);
+				false
 			},
 			// The first termination cause decides `cancelled`/`timed_out`.
 			Ok(ControlMessage::JsGone) if give_up_at.is_none() => {

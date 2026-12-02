@@ -15,7 +15,7 @@ import {
 	removeUserDataDir,
 	stealthIgnoreDefaultArgs,
 } from "../tools/browser/launch";
-import { ToolError } from "@oh-my-pi/pi-tui/tools/tool-errors";
+import { ToolError } from "../tools/tool-errors";
 
 const LOGIN_TIMEOUT_MS = 5 * 60_000;
 
@@ -70,7 +70,9 @@ export async function captureBrowserSession(
 			throw new ToolError(`Cannot establish ownership of sign-in browser (PID ${browserPid ?? "unavailable"}).`);
 		}
 		ownedProcess = pinned;
-		browserExited = new Promise<void>(resolve => child.once("exit", () => resolve()));
+		const exited = Promise.withResolvers<void>();
+		child.once("exit", () => exited.resolve());
+		browserExited = exited.promise;
 		lifetime.throwIfAborted();
 		browser.once("disconnected", () => closed.abort());
 		const context = await untilAborted(waiting, () => browser!.createBrowserContext());
