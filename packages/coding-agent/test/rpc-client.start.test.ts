@@ -68,7 +68,7 @@ describe("RpcClient.start", () => {
 			});
 			await client.start();
 			expect(await client.newSession()).toEqual({ cancelled: false });
-			expect(await client.switchSession(legacyPath)).toEqual({ cancelled: false });
+			expect(await client.switchSession({ sessionPath: legacyPath })).toEqual({ cancelled: false });
 			expect(await client.getMessages()).toContainEqual(
 				expect.objectContaining({ role: "user", content: "Legacy conversation" }),
 			);

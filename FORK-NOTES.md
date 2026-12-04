@@ -32,7 +32,8 @@ the patch is dropped or upstream supersedes it.
   and the resource left alone:
   - eval kernels and runtime probes (probes run through `ptree`);
   - browsers this host launches (local headless, spawned apps, sign-in, WebKit host): closed or
-    killed through the identity pinned at launch with the original child's exit as proof;
+    killed through the identity pinned at launch with the original child's exit as proof; a
+    spawned app parked after its last tab keeps that identity and is killed only through it;
     connected, relay and shared-daemon browsers are never killed;
   - per-user daemon units: pipe children through their spawn-pinned `Process`, PTY units through
     `PtySession.signal`/`kill`, detached and adopted units through a pinned handle; the store keeps

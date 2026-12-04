@@ -244,7 +244,8 @@ try {
 			});
 			await releaseBrowser(handle, { kill: false });
 		} else if (scenario === "joined-cleanup") {
-			const handle = browserHandle(child);
+			// Fura fork: upstream parks a spawned app with a CDP URL on a non-killing release (one without is killed).
+			const handle = { ...browserHandle(child), cdpUrl: "http://127.0.0.1:9" } as PuppeteerBrowserHandle;
 			await releaseBrowser(handle, { kill: false });
 			assert.equal(
 				tree.leader.status(),

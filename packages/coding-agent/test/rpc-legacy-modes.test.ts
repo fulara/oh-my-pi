@@ -97,7 +97,10 @@ describe("RPC legacy mode journals", () => {
 				// Upstream keeps `report_issue` active in every session; compare the journal's tools.
 				const journalTools = () => resumedSession.getActiveToolNames().filter(name => name !== "report_issue");
 				expect(journalTools()).toEqual(["read", "write"]);
-				expect(resumedSession.sessionManager.buildSessionContext().mode).toBe(mode);
+				// Upstream reads a saved paused plan as inactive (461a95d398); the journal itself stays untouched.
+				expect(resumedSession.sessionManager.buildSessionContext().mode).toBe(
+					mode === "plan_paused" ? "none" : mode,
+				);
 				expect(await fs.readFile(sessionFile!, "utf8")).toBe(journal);
 				expect(await fs.readFile(planFilePath, "utf8")).toBe(planContent);
 

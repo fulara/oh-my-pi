@@ -319,7 +319,7 @@ describe("dispatchRpcSkillPrompt", () => {
 				// claim an identity when the caller supplied none.
 				await runRpcSkillCommand(
 					session,
-					{ skill, args: "fix this", queueChipText: `/skill:${skill.name} fix this` },
+					{ skill, args: "fix this" },
 					"steer",
 					prebuilt,
 					undefined,
@@ -328,7 +328,7 @@ describe("dispatchRpcSkillPrompt", () => {
 				);
 				await runRpcSkillCommand(
 					session,
-					{ skill, args: "fix this", queueChipText: `/skill:${skill.name} fix this` },
+					{ skill, args: "fix this" },
 					"steer",
 					prebuilt,
 				);

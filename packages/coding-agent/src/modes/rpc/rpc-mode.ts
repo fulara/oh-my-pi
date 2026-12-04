@@ -14,14 +14,12 @@
 import { createWriteStream } from "node:fs";
 import * as path from "node:path";
 import { ThinkingLevel } from "@oh-my-pi/pi-agent-core";
-import type { Model } from "@oh-my-pi/pi-ai";
+import type { ImageContent, Model } from "@oh-my-pi/pi-ai";
 import { getOAuthProviders, isLoginListed } from "@oh-my-pi/pi-ai/oauth";
 import { toolWireSchema } from "@oh-my-pi/pi-ai/utils/schema";
 import { routedModelsAreEqual } from "@oh-my-pi/pi-catalog/models";
-import type { AgentToolResult } from "@oh-my-pi/pi-agent-core";
-import { CompactionCancelledError } from "@oh-my-pi/pi-agent-core/compaction";
 import type { AssistantMessage } from "@oh-my-pi/pi-ai";
-import { $env, isEnoent, isRecord, logger, prompt, Snowflake, toError, withTimeout } from "@oh-my-pi/pi-utils";
+import { $env, isRecord, logger, Snowflake, toError, withTimeout } from "@oh-my-pi/pi-utils";
 import { clearPluginRootsAndCaches, resolveActiveProjectRegistryPath } from "../../discovery/helpers";
 import {
 	type ExtensionAskDialogQuestion,
@@ -76,13 +74,6 @@ import {
 	resolveResumeTarget,
 } from "../../session/session-listing";
 import { probeSessionLeases } from "../../session/session-storage";
-import { type PlanApprovalDetails, resolvePlanTitle } from "../../plan-mode/approved-plan";
-import { cfgPlanEnabled } from "../../plan-mode/settings";
-import type { PlanModeState } from "../../plan-mode/state";
-import planModeApprovedPrompt from "../../prompts/system/plan-mode-approved.md" with { type: "text" };
-import planModeCompactInstructionsPrompt from "../../prompts/system/plan-mode-compact-instructions.md" with {
-	type: "text",
-};
 import { USER_INTERRUPT_LABEL } from "../../session/messages";
 import { createSkillPromptMessage } from "../skill-command";
 import type { DetachedBranchSnapshot } from "../../session/session-manager";
@@ -333,7 +324,8 @@ export async function runRpcSkillCommand(
 	const built = prebuilt ?? (await session.buildUserSkillPrompt(invocation.skill, invocation));
 	const message = createSkillPromptMessage(built, images);
 	return session.promptCustomMessage(
-		clientMessageId ? { ...message, details: { ...message.details, clientMessageId } } : message,
+		// Fura fork: runtime correlation always replaces any identity carried by the prebuilt prompt.
+		{ ...message, details: { ...message.details, clientMessageId } },
 		{
 			streamingBehavior,
 			queueChipText: built.details.prompt,
