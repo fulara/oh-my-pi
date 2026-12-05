@@ -1550,46 +1550,6 @@ class ExtensionError:
 
 
 @dataclass(slots=True, frozen=True, kw_only=True)
-class BtwStartedEvent:
-    type: Literal["btw_update"] = "btw_update"
-    btw_id: str
-    state: Literal["started"] = "started"
-    question: str
-
-
-@dataclass(slots=True, frozen=True, kw_only=True)
-class BtwStreamingEvent:
-    type: Literal["btw_update"] = "btw_update"
-    btw_id: str
-    state: Literal["streaming"] = "streaming"
-    delta: str
-
-
-@dataclass(slots=True, frozen=True, kw_only=True)
-class BtwCompletedEvent:
-    type: Literal["btw_update"] = "btw_update"
-    btw_id: str
-    state: Literal["completed"] = "completed"
-    answer: str
-    can_promote: bool
-
-
-@dataclass(slots=True, frozen=True, kw_only=True)
-class BtwCancelledEvent:
-    type: Literal["btw_update"] = "btw_update"
-    btw_id: str
-    state: Literal["cancelled"] = "cancelled"
-
-
-@dataclass(slots=True, frozen=True, kw_only=True)
-class BtwErrorEvent:
-    type: Literal["btw_update"] = "btw_update"
-    btw_id: str
-    state: Literal["error"] = "error"
-    error: str
-
-
-@dataclass(slots=True, frozen=True, kw_only=True)
 class AvailableCommandsUpdateEvent:
     """Slash-command catalog, pushed at startup and whenever command metadata changes."""
     type: Literal["available_commands_update"] = "available_commands_update"
@@ -1999,31 +1959,6 @@ class ClearContextResult:
 
 
 @dataclass(slots=True, frozen=True, kw_only=True)
-class BtwStartResult:
-    btw_id: str
-
-
-@dataclass(slots=True, frozen=True, kw_only=True)
-class BtwCancelResult:
-    btw_id: str | None = None
-    """Returned when the request selected an isolated answer by btwId."""
-    cancelled: bool | None = None
-    """Returned for persisted side-question cancellation, with or without recordId."""
-
-
-@dataclass(slots=True, frozen=True, kw_only=True)
-class BtwReleaseResult:
-    btw_id: str
-
-
-@dataclass(slots=True, frozen=True, kw_only=True)
-class BtwPromoteResult:
-    btw_id: str
-    session_id: str
-    session_file: str
-
-
-@dataclass(slots=True, frozen=True, kw_only=True)
 class LiveConnectResult:
     voice: str
     sdp_answer: str
@@ -2063,10 +1998,7 @@ RpcAgentEvent: TypeAlias = AgentStartEvent | AgentEndEvent | TurnStartEvent | Tu
 """A session event, discriminated by `type`; `set_event_filter` selects which are sent."""
 
 
-BtwUpdateEvent: TypeAlias = BtwStartedEvent | BtwStreamingEvent | BtwCompletedEvent | BtwCancelledEvent | BtwErrorEvent
-
-
-RpcNotification: TypeAlias = ReadyEvent | PromptResultEvent | SessionSettledEvent | ExtensionError | ExtensionUiRequest | AvailableCommandsUpdateEvent | SubagentLifecycleEvent | SubagentProgressEvent | SubagentEvent | LivePhaseEvent | LiveLevelsEvent | LiveTranscriptEvent | LiveEndEvent | DictationStateEvent | DictationTranscriptEvent | DictationEndEvent | BtwDeltaEvent | BtwRecordEvent | BtwUpdateEvent | CommandOutputEvent | SessionInfoUpdateEvent | ConfigUpdateEvent | RpcFrameErrorEvent | HostJobCancelEvent | RpcAgentEvent | UnknownNotification
+RpcNotification: TypeAlias = ReadyEvent | PromptResultEvent | SessionSettledEvent | ExtensionError | ExtensionUiRequest | AvailableCommandsUpdateEvent | SubagentLifecycleEvent | SubagentProgressEvent | SubagentEvent | LivePhaseEvent | LiveLevelsEvent | LiveTranscriptEvent | LiveEndEvent | DictationStateEvent | DictationTranscriptEvent | DictationEndEvent | BtwDeltaEvent | BtwRecordEvent | CommandOutputEvent | SessionInfoUpdateEvent | ConfigUpdateEvent | RpcFrameErrorEvent | HostJobCancelEvent | RpcAgentEvent | UnknownNotification
 """Unsolicited outbound frame (everything except responses and host tool/URI requests), discriminated by `type`."""
 
 
@@ -3338,56 +3270,6 @@ def parse_extension_error(value: object, path: str = "ExtensionError") -> Extens
     )
 
 
-def parse_btw_started_event(value: object, path: str = "BtwStartedEvent") -> BtwStartedEvent:
-    payload = expect_object(value, path)
-    required(payload, "type", cast('Decoder[Literal["btw_update"]]', literal(frozenset({"btw_update"}))), path)
-    required(payload, "state", cast('Decoder[Literal["started"]]', literal(frozenset({"started"}))), path)
-    return BtwStartedEvent(
-        btw_id=required(payload, "btwId", decode_str, path),
-        question=required(payload, "question", decode_str, path),
-    )
-
-
-def parse_btw_streaming_event(value: object, path: str = "BtwStreamingEvent") -> BtwStreamingEvent:
-    payload = expect_object(value, path)
-    required(payload, "type", cast('Decoder[Literal["btw_update"]]', literal(frozenset({"btw_update"}))), path)
-    required(payload, "state", cast('Decoder[Literal["streaming"]]', literal(frozenset({"streaming"}))), path)
-    return BtwStreamingEvent(
-        btw_id=required(payload, "btwId", decode_str, path),
-        delta=required(payload, "delta", decode_str, path),
-    )
-
-
-def parse_btw_completed_event(value: object, path: str = "BtwCompletedEvent") -> BtwCompletedEvent:
-    payload = expect_object(value, path)
-    required(payload, "type", cast('Decoder[Literal["btw_update"]]', literal(frozenset({"btw_update"}))), path)
-    required(payload, "state", cast('Decoder[Literal["completed"]]', literal(frozenset({"completed"}))), path)
-    return BtwCompletedEvent(
-        btw_id=required(payload, "btwId", decode_str, path),
-        answer=required(payload, "answer", decode_str, path),
-        can_promote=required(payload, "canPromote", decode_bool, path),
-    )
-
-
-def parse_btw_cancelled_event(value: object, path: str = "BtwCancelledEvent") -> BtwCancelledEvent:
-    payload = expect_object(value, path)
-    required(payload, "type", cast('Decoder[Literal["btw_update"]]', literal(frozenset({"btw_update"}))), path)
-    required(payload, "state", cast('Decoder[Literal["cancelled"]]', literal(frozenset({"cancelled"}))), path)
-    return BtwCancelledEvent(
-        btw_id=required(payload, "btwId", decode_str, path),
-    )
-
-
-def parse_btw_error_event(value: object, path: str = "BtwErrorEvent") -> BtwErrorEvent:
-    payload = expect_object(value, path)
-    required(payload, "type", cast('Decoder[Literal["btw_update"]]', literal(frozenset({"btw_update"}))), path)
-    required(payload, "state", cast('Decoder[Literal["error"]]', literal(frozenset({"error"}))), path)
-    return BtwErrorEvent(
-        btw_id=required(payload, "btwId", decode_str, path),
-        error=required(payload, "error", decode_str, path),
-    )
-
-
 def parse_available_commands_update_event(value: object, path: str = "AvailableCommandsUpdateEvent") -> AvailableCommandsUpdateEvent:
     payload = expect_object(value, path)
     required(payload, "type", cast('Decoder[Literal["available_commands_update"]]', literal(frozenset({"available_commands_update"}))), path)
@@ -3846,37 +3728,6 @@ def parse_clear_context_result(value: object, path: str = "ClearContextResult") 
     )
 
 
-def parse_btw_start_result(value: object, path: str = "BtwStartResult") -> BtwStartResult:
-    payload = expect_object(value, path)
-    return BtwStartResult(
-        btw_id=required(payload, "btwId", decode_str, path),
-    )
-
-
-def parse_btw_cancel_result(value: object, path: str = "BtwCancelResult") -> BtwCancelResult:
-    payload = expect_object(value, path)
-    return BtwCancelResult(
-        btw_id=optional(payload, "btwId", decode_str, path),
-        cancelled=optional(payload, "cancelled", decode_bool, path),
-    )
-
-
-def parse_btw_release_result(value: object, path: str = "BtwReleaseResult") -> BtwReleaseResult:
-    payload = expect_object(value, path)
-    return BtwReleaseResult(
-        btw_id=required(payload, "btwId", decode_str, path),
-    )
-
-
-def parse_btw_promote_result(value: object, path: str = "BtwPromoteResult") -> BtwPromoteResult:
-    payload = expect_object(value, path)
-    return BtwPromoteResult(
-        btw_id=required(payload, "btwId", decode_str, path),
-        session_id=required(payload, "sessionId", decode_str, path),
-        session_file=required(payload, "sessionFile", decode_str, path),
-    )
-
-
 def parse_live_connect_result(value: object, path: str = "LiveConnectResult") -> LiveConnectResult:
     payload = expect_object(value, path)
     return LiveConnectResult(
@@ -3907,10 +3758,6 @@ def parse_usage_limit_state(value: object, path: str = "UsageLimitState") -> Usa
 
 def parse_rpc_agent_event(value: object, path: str = "RpcAgentEvent") -> RpcAgentEvent:
     return dispatch("type", _RPC_AGENT_EVENT_CASES)(value, path)
-
-
-def parse_btw_update_event(value: object, path: str = "BtwUpdateEvent") -> BtwUpdateEvent:
-    return dispatch("state", _BTW_UPDATE_EVENT_CASES)(value, path)
 
 
 def parse_notification(value: object, path: str = "notification") -> RpcNotification:
@@ -3966,15 +3813,6 @@ _RPC_AGENT_EVENT_CASES: Final[dict[str, Decoder[RpcAgentEvent]]] = {
 }
 
 
-_BTW_UPDATE_EVENT_CASES: Final[dict[str, Decoder[BtwUpdateEvent]]] = {
-        "started": parse_btw_started_event,
-        "streaming": parse_btw_streaming_event,
-        "completed": parse_btw_completed_event,
-        "cancelled": parse_btw_cancelled_event,
-        "error": parse_btw_error_event,
-}
-
-
 _RPC_NOTIFICATION_CASES: Final[dict[str, Decoder[RpcNotification]]] = {
         "ready": parse_ready_event,
         "prompt_result": parse_prompt_result_event,
@@ -3994,7 +3832,6 @@ _RPC_NOTIFICATION_CASES: Final[dict[str, Decoder[RpcNotification]]] = {
         "dictation_end": parse_dictation_end_event,
         "btw_delta": parse_btw_delta_event,
         "btw_record": parse_btw_record_event,
-        "btw_update": parse_btw_update_event,
         "command_output": parse_command_output_event,
         "session_info_update": parse_session_info_update_event,
         "config_update": parse_config_update_event,
@@ -4127,34 +3964,6 @@ class WireClient:
         if model_id is not None:
             params["modelId"] = model_id
         return parse_open_session_result(self._command("open_session", params), "open_session")
-
-    def btw_start(self, btw_id: str, question: str) -> BtwStartResult:
-        """Start an isolated BTW answer."""
-        params: dict[str, object] = {}
-        params["btwId"] = btw_id
-        params["question"] = question
-        return parse_btw_start_result(self._command("btw_start", params), "btw_start")
-
-    def btw_cancel(self, *, btw_id: str | None = None, record_id: str | None = None) -> BtwCancelResult:
-        """Cancel an isolated BTW answer by btwId, or the running side question (only recordId when given)."""
-        params: dict[str, object] = {}
-        if btw_id is not None:
-            params["btwId"] = btw_id
-        if record_id is not None:
-            params["recordId"] = record_id
-        return parse_btw_cancel_result(self._command("btw_cancel", params), "btw_cancel")
-
-    def btw_release(self, btw_id: str) -> BtwReleaseResult:
-        """Release an isolated BTW answer."""
-        params: dict[str, object] = {}
-        params["btwId"] = btw_id
-        return parse_btw_release_result(self._command("btw_release", params), "btw_release")
-
-    def btw_promote(self, btw_id: str) -> BtwPromoteResult:
-        """Promote a BTW answer to a persisted session."""
-        params: dict[str, object] = {}
-        params["btwId"] = btw_id
-        return parse_btw_promote_result(self._command("btw_promote", params), "btw_promote")
 
     def get_activity(self, session_id: str) -> SessionActivitySnapshot:
         """Read authoritative session activity."""
@@ -4600,6 +4409,13 @@ class WireClient:
             params["inject"] = inject
         return required(expect_object(self._command("btw", params), "btw"), "record", parse_btw_history_record, "btw")
 
+    def btw_cancel(self, record_id: str | None = None) -> bool:
+        """Cancel the running side question (only topic `recordId` when given); false when none matches."""
+        params: dict[str, object] = {}
+        if record_id is not None:
+            params["recordId"] = record_id
+        return required(expect_object(self._command("btw_cancel", params), "btw_cancel"), "cancelled", decode_bool, "btw_cancel")
+
     def get_btw_history(self) -> tuple[BtwHistoryRecord, ...]:
         """List the session's side-question records, newest first."""
         params: dict[str, object] = {}
@@ -4676,10 +4492,6 @@ class WireClient:
     def on_btw_record(self, listener: Callable[[BtwRecordEvent], None]) -> Callable[[], None]:
         """Subscribe to `btw_record`: Full side-question record on every lifecycle change (started, complete, cancelled, error); the last one per id wins."""
         return self._listen("btw_record", listener)
-
-    def on_btw_update(self, listener: Callable[[BtwErrorEvent], None]) -> Callable[[], None]:
-        """Subscribe to `btw_update` frames."""
-        return self._listen("btw_update", listener)
 
     def on_command_output(self, listener: Callable[[CommandOutputEvent], None]) -> Callable[[], None]:
         """Subscribe to `command_output`: Output of a builtin slash command."""
@@ -4888,21 +4700,11 @@ __all__ = [
     "BranchMessage",
     "BranchResult",
     "BranchSummaryMessage",
-    "BtwCancelResult",
-    "BtwCancelledEvent",
-    "BtwCompletedEvent",
     "BtwDeltaEvent",
-    "BtwErrorEvent",
     "BtwHistoryRecord",
     "BtwHistoryTurn",
-    "BtwPromoteResult",
     "BtwRecordEvent",
-    "BtwReleaseResult",
-    "BtwStartResult",
-    "BtwStartedEvent",
     "BtwStatus",
-    "BtwStreamingEvent",
-    "BtwUpdateEvent",
     "CacheWarmingEndEvent",
     "CacheWarmingMethod",
     "CacheWarmingMode",
@@ -5121,20 +4923,10 @@ __all__ = [
     "parse_branch_message",
     "parse_branch_result",
     "parse_branch_summary_message",
-    "parse_btw_cancel_result",
-    "parse_btw_cancelled_event",
-    "parse_btw_completed_event",
     "parse_btw_delta_event",
-    "parse_btw_error_event",
     "parse_btw_history_record",
     "parse_btw_history_turn",
-    "parse_btw_promote_result",
     "parse_btw_record_event",
-    "parse_btw_release_result",
-    "parse_btw_start_result",
-    "parse_btw_started_event",
-    "parse_btw_streaming_event",
-    "parse_btw_update_event",
     "parse_cache_warming_end_event",
     "parse_cache_warming_start_event",
     "parse_cancel_ui_request",

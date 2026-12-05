@@ -5636,197 +5636,6 @@ func (v ExtensionError) MarshalJSON() ([]byte, error) {
 	return encodeObject(plain(v), `"type":"extension_error"`, nil)
 }
 
-type BtwStartedEvent struct {
-	BtwID    string `json:"btwId"`
-	Question string `json:"question"`
-}
-
-func (v *BtwStartedEvent) UnmarshalJSON(data []byte) error {
-	return decodeWith(data, "BtwStartedEvent", v.decodeFrom)
-}
-
-func (v *BtwStartedEvent) decodeFrom(raw map[string]json.RawMessage) error {
-	var out BtwStartedEvent
-	d := fieldDecoder{raw: raw, owner: "BtwStartedEvent"}
-	d.constant("type", "btw_update")
-	d.required("btwId", &out.BtwID)
-	d.constant("state", "started")
-	d.required("question", &out.Question)
-	if d.err != nil {
-		return d.err
-	}
-	*v = out
-	return nil
-}
-
-func (v BtwStartedEvent) MarshalJSON() ([]byte, error) {
-	type plain BtwStartedEvent
-	return encodeObject(plain(v), `"type":"btw_update","state":"started"`, nil)
-}
-
-type BtwStreamingEvent struct {
-	BtwID string `json:"btwId"`
-	Delta string `json:"delta"`
-}
-
-func (v *BtwStreamingEvent) UnmarshalJSON(data []byte) error {
-	return decodeWith(data, "BtwStreamingEvent", v.decodeFrom)
-}
-
-func (v *BtwStreamingEvent) decodeFrom(raw map[string]json.RawMessage) error {
-	var out BtwStreamingEvent
-	d := fieldDecoder{raw: raw, owner: "BtwStreamingEvent"}
-	d.constant("type", "btw_update")
-	d.required("btwId", &out.BtwID)
-	d.constant("state", "streaming")
-	d.required("delta", &out.Delta)
-	if d.err != nil {
-		return d.err
-	}
-	*v = out
-	return nil
-}
-
-func (v BtwStreamingEvent) MarshalJSON() ([]byte, error) {
-	type plain BtwStreamingEvent
-	return encodeObject(plain(v), `"type":"btw_update","state":"streaming"`, nil)
-}
-
-type BtwCompletedEvent struct {
-	BtwID      string `json:"btwId"`
-	Answer     string `json:"answer"`
-	CanPromote bool   `json:"canPromote"`
-}
-
-func (v *BtwCompletedEvent) UnmarshalJSON(data []byte) error {
-	return decodeWith(data, "BtwCompletedEvent", v.decodeFrom)
-}
-
-func (v *BtwCompletedEvent) decodeFrom(raw map[string]json.RawMessage) error {
-	var out BtwCompletedEvent
-	d := fieldDecoder{raw: raw, owner: "BtwCompletedEvent"}
-	d.constant("type", "btw_update")
-	d.required("btwId", &out.BtwID)
-	d.constant("state", "completed")
-	d.required("answer", &out.Answer)
-	d.required("canPromote", &out.CanPromote)
-	if d.err != nil {
-		return d.err
-	}
-	*v = out
-	return nil
-}
-
-func (v BtwCompletedEvent) MarshalJSON() ([]byte, error) {
-	type plain BtwCompletedEvent
-	return encodeObject(plain(v), `"type":"btw_update","state":"completed"`, nil)
-}
-
-type BtwCancelledEvent struct {
-	BtwID string `json:"btwId"`
-}
-
-func (v *BtwCancelledEvent) UnmarshalJSON(data []byte) error {
-	return decodeWith(data, "BtwCancelledEvent", v.decodeFrom)
-}
-
-func (v *BtwCancelledEvent) decodeFrom(raw map[string]json.RawMessage) error {
-	var out BtwCancelledEvent
-	d := fieldDecoder{raw: raw, owner: "BtwCancelledEvent"}
-	d.constant("type", "btw_update")
-	d.required("btwId", &out.BtwID)
-	d.constant("state", "cancelled")
-	if d.err != nil {
-		return d.err
-	}
-	*v = out
-	return nil
-}
-
-func (v BtwCancelledEvent) MarshalJSON() ([]byte, error) {
-	type plain BtwCancelledEvent
-	return encodeObject(plain(v), `"type":"btw_update","state":"cancelled"`, nil)
-}
-
-type BtwErrorEvent struct {
-	BtwID string `json:"btwId"`
-	Error string `json:"error"`
-}
-
-func (v *BtwErrorEvent) UnmarshalJSON(data []byte) error {
-	return decodeWith(data, "BtwErrorEvent", v.decodeFrom)
-}
-
-func (v *BtwErrorEvent) decodeFrom(raw map[string]json.RawMessage) error {
-	var out BtwErrorEvent
-	d := fieldDecoder{raw: raw, owner: "BtwErrorEvent"}
-	d.constant("type", "btw_update")
-	d.required("btwId", &out.BtwID)
-	d.constant("state", "error")
-	d.required("error", &out.Error)
-	if d.err != nil {
-		return d.err
-	}
-	*v = out
-	return nil
-}
-
-func (v BtwErrorEvent) MarshalJSON() ([]byte, error) {
-	type plain BtwErrorEvent
-	return encodeObject(plain(v), `"type":"btw_update","state":"error"`, nil)
-}
-
-type BtwUpdateEvent struct {
-	// Value holds one variant, chosen by "state" on decode.
-	Value BtwUpdateEventVariant
-}
-
-// BtwUpdateEventVariant is implemented by the types BtwUpdateEvent can hold.
-type BtwUpdateEventVariant interface {
-	isBtwUpdateEvent()
-}
-
-func (BtwStartedEvent) isBtwUpdateEvent()   {}
-func (BtwStreamingEvent) isBtwUpdateEvent() {}
-func (BtwCompletedEvent) isBtwUpdateEvent() {}
-func (BtwCancelledEvent) isBtwUpdateEvent() {}
-func (BtwErrorEvent) isBtwUpdateEvent()     {}
-
-func (v BtwUpdateEvent) MarshalJSON() ([]byte, error) {
-	return encodeVariant("BtwUpdateEvent", v.Value)
-}
-
-func (v *BtwUpdateEvent) UnmarshalJSON(data []byte) error {
-	return decodeWith(data, "BtwUpdateEvent", v.decodeFrom)
-}
-
-func (v *BtwUpdateEvent) decodeFrom(raw map[string]json.RawMessage) error {
-	tag, err := unionTag(raw, "BtwUpdateEvent", "state")
-	if err != nil {
-		return err
-	}
-	var value BtwUpdateEventVariant
-	switch tag {
-	case "started":
-		value, err = decodeVariant[BtwStartedEvent](raw)
-	case "streaming":
-		value, err = decodeVariant[BtwStreamingEvent](raw)
-	case "completed":
-		value, err = decodeVariant[BtwCompletedEvent](raw)
-	case "cancelled":
-		value, err = decodeVariant[BtwCancelledEvent](raw)
-	case "error":
-		value, err = decodeVariant[BtwErrorEvent](raw)
-	default:
-		return unknownValue("BtwUpdateEvent.state", tag)
-	}
-	if err != nil {
-		return err
-	}
-	v.Value = value
-	return nil
-}
-
 // Slash-command catalog, pushed at startup and whenever command metadata changes.
 type AvailableCommandsUpdateEvent struct {
 	Commands []AvailableSlashCommand `json:"commands"`
@@ -7837,7 +7646,6 @@ func (DictationTranscriptEvent) isRpcNotification()     {}
 func (DictationEndEvent) isRpcNotification()            {}
 func (BtwDeltaEvent) isRpcNotification()                {}
 func (BtwRecordEvent) isRpcNotification()               {}
-func (BtwUpdateEvent) isRpcNotification()               {}
 func (CommandOutputEvent) isRpcNotification()           {}
 func (SessionInfoUpdateEvent) isRpcNotification()       {}
 func (ConfigUpdateEvent) isRpcNotification()            {}
@@ -7927,8 +7735,6 @@ func (v *RpcNotification) UnmarshalJSON(data []byte) error {
 		value, err = decodeVariant[BtwDeltaEvent](raw)
 	case "btw_record":
 		value, err = decodeVariant[BtwRecordEvent](raw)
-	case "btw_update":
-		value, err = decodeVariant[BtwUpdateEvent](raw)
 	case "command_output":
 		value, err = decodeVariant[CommandOutputEvent](raw)
 	case "session_info_update":
@@ -8051,7 +7857,6 @@ func (DictationTranscriptEvent) isRpcServerFrame()     {}
 func (DictationEndEvent) isRpcServerFrame()            {}
 func (BtwDeltaEvent) isRpcServerFrame()                {}
 func (BtwRecordEvent) isRpcServerFrame()               {}
-func (BtwUpdateEvent) isRpcServerFrame()               {}
 func (CommandOutputEvent) isRpcServerFrame()           {}
 func (SessionInfoUpdateEvent) isRpcServerFrame()       {}
 func (ConfigUpdateEvent) isRpcServerFrame()            {}
@@ -8151,8 +7956,6 @@ func (v *RpcServerFrame) UnmarshalJSON(data []byte) error {
 		value, err = decodeVariant[BtwDeltaEvent](raw)
 	case "btw_record":
 		value, err = decodeVariant[BtwRecordEvent](raw)
-	case "btw_update":
-		value, err = decodeVariant[BtwUpdateEvent](raw)
 	case "command_output":
 		value, err = decodeVariant[CommandOutputEvent](raw)
 	case "session_info_update":
@@ -8291,90 +8094,6 @@ func (v *ClearContextResult) decodeFrom(raw map[string]json.RawMessage) error {
 	var out ClearContextResult
 	d := fieldDecoder{raw: raw, owner: "ClearContextResult"}
 	d.required("droppedCount", &out.DroppedCount)
-	if d.err != nil {
-		return d.err
-	}
-	*v = out
-	return nil
-}
-
-type BtwStartResult struct {
-	BtwID string `json:"btwId"`
-}
-
-func (v *BtwStartResult) UnmarshalJSON(data []byte) error {
-	return decodeWith(data, "BtwStartResult", v.decodeFrom)
-}
-
-func (v *BtwStartResult) decodeFrom(raw map[string]json.RawMessage) error {
-	var out BtwStartResult
-	d := fieldDecoder{raw: raw, owner: "BtwStartResult"}
-	d.required("btwId", &out.BtwID)
-	if d.err != nil {
-		return d.err
-	}
-	*v = out
-	return nil
-}
-
-type BtwCancelResult struct {
-	// Returned when the request selected an isolated answer by btwId.
-	BtwID *string `json:"btwId,omitempty"`
-	// Returned for persisted side-question cancellation, with or without recordId.
-	Cancelled *bool `json:"cancelled,omitempty"`
-}
-
-func (v *BtwCancelResult) UnmarshalJSON(data []byte) error {
-	return decodeWith(data, "BtwCancelResult", v.decodeFrom)
-}
-
-func (v *BtwCancelResult) decodeFrom(raw map[string]json.RawMessage) error {
-	var out BtwCancelResult
-	d := fieldDecoder{raw: raw, owner: "BtwCancelResult"}
-	d.optional("btwId", &out.BtwID)
-	d.optional("cancelled", &out.Cancelled)
-	if d.err != nil {
-		return d.err
-	}
-	*v = out
-	return nil
-}
-
-type BtwReleaseResult struct {
-	BtwID string `json:"btwId"`
-}
-
-func (v *BtwReleaseResult) UnmarshalJSON(data []byte) error {
-	return decodeWith(data, "BtwReleaseResult", v.decodeFrom)
-}
-
-func (v *BtwReleaseResult) decodeFrom(raw map[string]json.RawMessage) error {
-	var out BtwReleaseResult
-	d := fieldDecoder{raw: raw, owner: "BtwReleaseResult"}
-	d.required("btwId", &out.BtwID)
-	if d.err != nil {
-		return d.err
-	}
-	*v = out
-	return nil
-}
-
-type BtwPromoteResult struct {
-	BtwID       string `json:"btwId"`
-	SessionID   string `json:"sessionId"`
-	SessionFile string `json:"sessionFile"`
-}
-
-func (v *BtwPromoteResult) UnmarshalJSON(data []byte) error {
-	return decodeWith(data, "BtwPromoteResult", v.decodeFrom)
-}
-
-func (v *BtwPromoteResult) decodeFrom(raw map[string]json.RawMessage) error {
-	var out BtwPromoteResult
-	d := fieldDecoder{raw: raw, owner: "BtwPromoteResult"}
-	d.required("btwId", &out.BtwID)
-	d.required("sessionId", &out.SessionID)
-	d.required("sessionFile", &out.SessionFile)
 	if d.err != nil {
 		return d.err
 	}
@@ -8941,6 +8660,25 @@ func (v *BtwResult) decodeFrom(raw map[string]json.RawMessage) error {
 	return nil
 }
 
+type BtwCancelResult struct {
+	Cancelled bool `json:"cancelled"`
+}
+
+func (v *BtwCancelResult) UnmarshalJSON(data []byte) error {
+	return decodeWith(data, "BtwCancelResult", v.decodeFrom)
+}
+
+func (v *BtwCancelResult) decodeFrom(raw map[string]json.RawMessage) error {
+	var out BtwCancelResult
+	d := fieldDecoder{raw: raw, owner: "BtwCancelResult"}
+	d.required("cancelled", &out.Cancelled)
+	if d.err != nil {
+		return d.err
+	}
+	*v = out
+	return nil
+}
+
 type GetBtwHistoryResult struct {
 	Records []BtwHistoryRecord `json:"records"`
 }
@@ -9109,58 +8847,6 @@ type OpenSessionCommand struct {
 func (c Commands) OpenSession(ctx context.Context, p OpenSessionCommand) (OpenSessionResult, error) {
 	var out OpenSessionResult
 	err := c.call(ctx, "open_session", p, 0, &out)
-	return out, err
-}
-
-// BtwStartCommand holds the parameters of "btw_start".
-type BtwStartCommand struct {
-	BtwID    string `json:"btwId"`
-	Question string `json:"question"`
-}
-
-// BtwStart sends "btw_start": Start an isolated BTW answer.
-func (c Commands) BtwStart(ctx context.Context, p BtwStartCommand) (BtwStartResult, error) {
-	var out BtwStartResult
-	err := c.call(ctx, "btw_start", p, 0, &out)
-	return out, err
-}
-
-// BtwCancelCommand holds the parameters of "btw_cancel".
-type BtwCancelCommand struct {
-	// Isolated answer selector; mutually exclusive with recordId.
-	BtwID *string `json:"btwId,omitempty"`
-	// Persisted side-question selector; omitted to cancel the running side question.
-	RecordID *string `json:"recordId,omitempty"`
-}
-
-// BtwCancel sends "btw_cancel": Cancel an isolated BTW answer by btwId, or the running side question (only recordId when given).
-func (c Commands) BtwCancel(ctx context.Context, p BtwCancelCommand) (BtwCancelResult, error) {
-	var out BtwCancelResult
-	err := c.call(ctx, "btw_cancel", p, 0, &out)
-	return out, err
-}
-
-// BtwReleaseCommand holds the parameters of "btw_release".
-type BtwReleaseCommand struct {
-	BtwID string `json:"btwId"`
-}
-
-// BtwRelease sends "btw_release": Release an isolated BTW answer.
-func (c Commands) BtwRelease(ctx context.Context, p BtwReleaseCommand) (BtwReleaseResult, error) {
-	var out BtwReleaseResult
-	err := c.call(ctx, "btw_release", p, 0, &out)
-	return out, err
-}
-
-// BtwPromoteCommand holds the parameters of "btw_promote".
-type BtwPromoteCommand struct {
-	BtwID string `json:"btwId"`
-}
-
-// BtwPromote sends "btw_promote": Promote a BTW answer to a persisted session.
-func (c Commands) BtwPromote(ctx context.Context, p BtwPromoteCommand) (BtwPromoteResult, error) {
-	var out BtwPromoteResult
-	err := c.call(ctx, "btw_promote", p, 0, &out)
 	return out, err
 }
 
@@ -9914,6 +9600,18 @@ func (c Commands) Btw(ctx context.Context, p BtwCommand) (BtwHistoryRecord, erro
 	var out BtwResult
 	err := c.call(ctx, "btw", p, 0, &out)
 	return out.Record, err
+}
+
+// BtwCancelCommand holds the parameters of "btw_cancel".
+type BtwCancelCommand struct {
+	RecordID *string `json:"recordId,omitempty"`
+}
+
+// BtwCancel sends "btw_cancel": Cancel the running side question (only topic `recordId` when given); false when none matches.
+func (c Commands) BtwCancel(ctx context.Context, p BtwCancelCommand) (bool, error) {
+	var out BtwCancelResult
+	err := c.call(ctx, "btw_cancel", p, 0, &out)
+	return out.Cancelled, err
 }
 
 // GetBtwHistory sends "get_btw_history": List the session's side-question records, newest first.

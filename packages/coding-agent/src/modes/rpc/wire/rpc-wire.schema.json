@@ -164,50 +164,6 @@
 				"clientOmit": []
 			},
 			{
-				"name": "btw_start",
-				"doc": "Start an isolated BTW answer.",
-				"params": "BtwStartParams",
-				"result": "BtwStartResult",
-				"nullable": false,
-				"unwrap": null,
-				"timeoutMs": null,
-				"completion": null,
-				"clientOmit": []
-			},
-			{
-				"name": "btw_cancel",
-				"doc": "Cancel an isolated BTW answer by btwId, or the running side question (only recordId when given).",
-				"params": "BtwCancelParams",
-				"result": "BtwCancelResult",
-				"nullable": false,
-				"unwrap": null,
-				"timeoutMs": null,
-				"completion": null,
-				"clientOmit": []
-			},
-			{
-				"name": "btw_release",
-				"doc": "Release an isolated BTW answer.",
-				"params": "BtwReleaseParams",
-				"result": "BtwReleaseResult",
-				"nullable": false,
-				"unwrap": null,
-				"timeoutMs": null,
-				"completion": null,
-				"clientOmit": []
-			},
-			{
-				"name": "btw_promote",
-				"doc": "Promote a BTW answer to a persisted session.",
-				"params": "BtwPromoteParams",
-				"result": "BtwPromoteResult",
-				"nullable": false,
-				"unwrap": null,
-				"timeoutMs": null,
-				"completion": null,
-				"clientOmit": []
-			},
-			{
 				"name": "get_activity",
 				"doc": "Read authoritative session activity.",
 				"params": "GetActivityParams",
@@ -964,6 +920,17 @@
 				"result": "BtwResult",
 				"nullable": false,
 				"unwrap": "record",
+				"timeoutMs": null,
+				"completion": null,
+				"clientOmit": []
+			},
+			{
+				"name": "btw_cancel",
+				"doc": "Cancel the running side question (only topic `recordId` when given); false when none matches.",
+				"params": "BtwCancelParams",
+				"result": "BtwCancelResult",
+				"nullable": false,
+				"unwrap": "cancelled",
 				"timeoutMs": null,
 				"completion": null,
 				"clientOmit": []
@@ -5485,140 +5452,6 @@
 				"error"
 			]
 		},
-		"BtwStartedEvent": {
-			"type": "object",
-			"properties": {
-				"type": {
-					"const": "btw_update"
-				},
-				"btwId": {
-					"type": "string"
-				},
-				"state": {
-					"const": "started"
-				},
-				"question": {
-					"type": "string"
-				}
-			},
-			"required": [
-				"type",
-				"btwId",
-				"state",
-				"question"
-			]
-		},
-		"BtwStreamingEvent": {
-			"type": "object",
-			"properties": {
-				"type": {
-					"const": "btw_update"
-				},
-				"btwId": {
-					"type": "string"
-				},
-				"state": {
-					"const": "streaming"
-				},
-				"delta": {
-					"type": "string"
-				}
-			},
-			"required": [
-				"type",
-				"btwId",
-				"state",
-				"delta"
-			]
-		},
-		"BtwCompletedEvent": {
-			"type": "object",
-			"properties": {
-				"type": {
-					"const": "btw_update"
-				},
-				"btwId": {
-					"type": "string"
-				},
-				"state": {
-					"const": "completed"
-				},
-				"answer": {
-					"type": "string"
-				},
-				"canPromote": {
-					"type": "boolean"
-				}
-			},
-			"required": [
-				"type",
-				"btwId",
-				"state",
-				"answer",
-				"canPromote"
-			]
-		},
-		"BtwCancelledEvent": {
-			"type": "object",
-			"properties": {
-				"type": {
-					"const": "btw_update"
-				},
-				"btwId": {
-					"type": "string"
-				},
-				"state": {
-					"const": "cancelled"
-				}
-			},
-			"required": [
-				"type",
-				"btwId",
-				"state"
-			]
-		},
-		"BtwErrorEvent": {
-			"type": "object",
-			"properties": {
-				"type": {
-					"const": "btw_update"
-				},
-				"btwId": {
-					"type": "string"
-				},
-				"state": {
-					"const": "error"
-				},
-				"error": {
-					"type": "string"
-				}
-			},
-			"required": [
-				"type",
-				"btwId",
-				"state",
-				"error"
-			]
-		},
-		"BtwUpdateEvent": {
-			"anyOf": [
-				{
-					"$ref": "#/$defs/BtwStartedEvent"
-				},
-				{
-					"$ref": "#/$defs/BtwStreamingEvent"
-				},
-				{
-					"$ref": "#/$defs/BtwCompletedEvent"
-				},
-				{
-					"$ref": "#/$defs/BtwCancelledEvent"
-				},
-				{
-					"$ref": "#/$defs/BtwErrorEvent"
-				}
-			]
-		},
 		"AvailableCommandsUpdateEvent": {
 			"type": "object",
 			"properties": {
@@ -7173,9 +7006,6 @@
 					"$ref": "#/$defs/BtwRecordEvent"
 				},
 				{
-					"$ref": "#/$defs/BtwUpdateEvent"
-				},
-				{
 					"$ref": "#/$defs/CommandOutputEvent"
 				},
 				{
@@ -7391,110 +7221,6 @@
 					"type": "string"
 				}
 			}
-		},
-		"BtwStartParams": {
-			"type": "object",
-			"properties": {
-				"btwId": {
-					"type": "string"
-				},
-				"question": {
-					"type": "string"
-				}
-			},
-			"required": [
-				"btwId",
-				"question"
-			]
-		},
-		"BtwStartResult": {
-			"type": "object",
-			"properties": {
-				"btwId": {
-					"type": "string"
-				}
-			},
-			"required": [
-				"btwId"
-			]
-		},
-		"BtwCancelParams": {
-			"type": "object",
-			"properties": {
-				"btwId": {
-					"type": "string",
-					"description": "Isolated answer selector; mutually exclusive with recordId."
-				},
-				"recordId": {
-					"type": "string",
-					"description": "Persisted side-question selector; omitted to cancel the running side question."
-				}
-			}
-		},
-		"BtwCancelResult": {
-			"type": "object",
-			"properties": {
-				"btwId": {
-					"type": "string",
-					"description": "Returned when the request selected an isolated answer by btwId."
-				},
-				"cancelled": {
-					"type": "boolean",
-					"description": "Returned for persisted side-question cancellation, with or without recordId."
-				}
-			}
-		},
-		"BtwReleaseParams": {
-			"type": "object",
-			"properties": {
-				"btwId": {
-					"type": "string"
-				}
-			},
-			"required": [
-				"btwId"
-			]
-		},
-		"BtwReleaseResult": {
-			"type": "object",
-			"properties": {
-				"btwId": {
-					"type": "string"
-				}
-			},
-			"required": [
-				"btwId"
-			]
-		},
-		"BtwPromoteParams": {
-			"type": "object",
-			"properties": {
-				"btwId": {
-					"type": "string"
-				}
-			},
-			"required": [
-				"btwId"
-			]
-		},
-		"BtwPromoteResult": {
-			"type": "object",
-			"properties": {
-				"btwId": {
-					"type": "string"
-				},
-				"sessionId": {
-					"type": "string"
-				},
-				"sessionFile": {
-					"type": "string"
-				}
-			},
-			"required": [
-				"btwId",
-				"sessionId",
-				"sessionFile"
-			]
 		},
 		"GetActivityParams": {
 			"type": "object",
@@ -8582,6 +8308,25 @@
 			},
 			"required": [
 				"record"
+			]
+		},
+		"BtwCancelParams": {
+			"type": "object",
+			"properties": {
+				"recordId": {
+					"type": "string"
+				}
+			}
+		},
+		"BtwCancelResult": {
+			"type": "object",
+			"properties": {
+				"cancelled": {
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"cancelled"
 			]
 		},
 		"GetBtwHistoryResult": {

@@ -107,7 +107,6 @@ import {
 	formatDuration,
 	getAgentDbPath,
 	isBunTestRuntime,
-	isEnoent,
 	isInteractiveHost,
 	isRecord,
 	Laps,
@@ -576,13 +575,7 @@ import {
 	type SessionMaintenanceHost,
 } from "./session-maintenance";
 import { classifyTitleDrift } from "./title-drift-classifier";
-import {
-	cleanupEmptyMoveSession,
-	copySessionArtifacts,
-	type DetachedBranchSnapshot,
-	extractSessionInit,
-	SessionManager,
-} from "./session-manager";
+import { cleanupEmptyMoveSession, copySessionArtifacts, extractSessionInit, SessionManager } from "./session-manager";
 import {
 	SessionSkills,
 	type SessionSkillsApplyRequest,
@@ -4000,10 +3993,9 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		this.#planProposalHandler = handler ? title => this.waitForUser(() => handler(title)) : undefined;
 	}
 
-	#sessionBeforeSwitchReconciler: (() => Promise<void | (() => void)>) | undefined;
+	#sessionBeforeSwitchReconciler: (() => Promise<void>) | undefined;
 
-	/** Quiesce before mutation; optional cleanup runs after the transition succeeds or fails. */
-	setSessionBeforeSwitchReconciler(reconciler: (() => Promise<void | (() => void)>) | null): void {
+	setSessionBeforeSwitchReconciler(reconciler: (() => Promise<void>) | null): void {
 		this.#sessionBeforeSwitchReconciler = reconciler ?? undefined;
 	}
 
@@ -13931,127 +13923,122 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			}
 		}
 
-		const finishSessionSwitch = await this.#sessionBeforeSwitchReconciler?.();
+		this.#disconnectFromAgent();
+		let advisorRecordersDetached = false;
+		await this.abort();
+		this.#cancelOwnAsyncJobs();
+		this.#closeAllProviderSessions("new session");
+		await this.#bash.flushPending();
+		this.#flushExcludedRows();
+		const bashTransition = this.#bash.beginSessionTransition({ persistDetached: options?.drop !== true });
+		let sessionTransitioned = false;
 		try {
-			this.#disconnectFromAgent();
-			let advisorRecordersDetached = false;
-			await this.abort();
-			this.#cancelOwnAsyncJobs();
-			this.#closeAllProviderSessions("new session");
-			await this.#bash.flushPending();
-			this.#flushExcludedRows();
-			const bashTransition = this.#bash.beginSessionTransition({ persistDetached: options?.drop !== true });
-			let sessionTransitioned = false;
+			advisorRecordersDetached = true;
+			await this.#advisors.drainAndDetachRecorders();
 			try {
-				advisorRecordersDetached = true;
-				await this.#advisors.drainAndDetachRecorders();
-				try {
-					this.#releaseQueuedTtsrReservations();
-					this.agent.reset();
-					this.#prunedTerminalFailure = undefined;
-					this.tokenRate.reset();
-					if (options?.drop && previousSessionFile) {
-						try {
-							await this.sessionManager.dropSession(previousSessionFile);
-						} catch (err) {
-							logger.error("Failed to delete session during /delete", { err });
-						}
-					} else {
-						await this.sessionManager.flush();
+				this.#releaseQueuedTtsrReservations();
+				this.agent.reset();
+				this.#prunedTerminalFailure = undefined;
+				this.tokenRate.reset();
+				if (options?.drop && previousSessionFile) {
+					try {
+						await this.sessionManager.dropSession(previousSessionFile);
+					} catch (err) {
+						logger.error("Failed to delete session during /delete", { err });
 					}
-					await this.sessionManager.newSession({
-						...options,
-						additionalDirectories: cfgWorkspaceAdditionalDirectories.get(this.settings),
-					});
-					await this.#secrets.load([]);
-					this.#restoreSamplingOverrides();
-					this.ttsrManager?.resetSession();
-					this.#recordActivation();
-					this.#bash.markSessionTransition(bashTransition);
-					// The new session owns the transcript from here, so the previous
-					// conversation's advisor spend is retired with it. Clearing at the commit
-					// point keeps the status line honest even if a later step below throws.
-					this.#advisors.clearCost();
-					sessionTransitioned = true;
-				} finally {
-					this.#bash.finishSessionTransition(bashTransition, sessionTransitioned);
+				} else {
+					await this.sessionManager.flush();
 				}
-
-				this.#clearSessionScopedToolState();
-				this.#clearCheckpointRuntimeState();
-				this.setTodoPhases([]);
-				this.#freshProviderSessionId = undefined;
-				this.#clearInheritedProviderPromptCacheKey();
-				this.#syncAgentSessionId();
-				await this.#prewalk.resetForNewSession(this.#agentKind === "main" && cfgPrewalkEnabled.get(this.settings));
-				// Re-apply the configured selector so the new session does not inherit
-				// the previous session's auto-classified effort: auto stays auto but
-				// restarts at the provisional level; a pinned level re-resolves to itself.
-				this.#models.restoreThinkingLevel(this.configuredThinkingLevel());
-				// Drop the frozen system-prompt/tool snapshot and synced message bytes
-				// (mirrors freshSession()/resetSessionContext()): without this the first
-				// post-/new turns keep sending the previous session's StablePrefix, and
-				// #syncAppendOnlyContext only re-runs on model or setting changes.
-				this.agent.appendOnlyContext?.invalidateForModelChange();
-				this.#memory.rekeyForCurrentSessionId();
-				await this.#memory.resetContextForNewTranscript();
-				this.#pendingNextTurnMessages = [];
-				this.#pendingExcludedRows = [];
-				// The abort above may have skipped the loop's final aside poll (issue: stranded
-				// asides survive an aborted turn by design so a resumed session can still see
-				// them); discard here so they cannot leak into the new session's transcript via
-				// the first ordinary prompt's IrcBridge.flushPending(). Bump #sessionGeneration in
-				// the same breath so an aside-queueing call still awaiting normalization for the
-				// outgoing session also drops its record instead of landing in this new one.
-				this.#irc.clearPending();
-				this.#sessionGeneration++;
-				this.#scheduledHiddenNextTurnGeneration = undefined;
-				this.#queuedMessageDrainBlocked = false;
-				this.#usagePreflightReadyForNextModelCall = false;
-
-				this.sessionManager.appendThinkingLevelChange(this.thinkingLevel, this.configuredThinkingLevel());
-				this.sessionManager.appendServiceTierChange(this.#models.serviceTierEntry());
-
-				this.#todo.resetCycle();
-				this.#scheduledPrompts.reload();
-				this.#planReferenceSent = false;
-				this.#planReferencePath = "local://PLAN.md";
-				this.#planReferenceApproved = false;
-				this.#advisors.resetSessionState();
-				advisorRecordersDetached = false;
-				this.#reconnectToAgent();
-				await this.#reconcileSessionAfterSwitch("new");
-				// Drop the process-lifetime context-file cache so the rebuild re-reads
-				// AGENTS.md and friends from disk: the user may have edited them since
-				// the previous session started, and refreshBaseSystemPrompt() re-runs
-				// discovery but would otherwise hit stale cached bytes (issue #9273).
-				// The workspace-roots block must also reflect the new session's
-				// directory set, not the previous session's — refresh before the next
-				// turn goes out.
-				resetCapabilities();
-				this.#transcriptEpoch++;
-				await this.refreshBaseSystemPrompt();
-
-				this.#reseedCostGate();
-				// Emit session_switch event with reason "new" to hooks
-				if (this.#extensionRunner) {
-					await this.#extensionRunner.emit({
-						type: "session_switch",
-						reason: "new",
-						previousSessionFile,
-					});
-				}
-
-				this.#releasePersistedBrowserTabs();
-				return true;
+				await this.sessionManager.newSession({
+					...options,
+					additionalDirectories: cfgWorkspaceAdditionalDirectories.get(this.settings),
+				});
+				await this.#secrets.load([]);
+				this.#restoreSamplingOverrides();
+				this.ttsrManager?.resetSession();
+				this.#recordActivation();
+				this.#bash.markSessionTransition(bashTransition);
+				// The new session owns the transcript from here, so the previous
+				// conversation's advisor spend is retired with it. Clearing at the commit
+				// point keeps the status line honest even if a later step below throws.
+				this.#advisors.clearCost();
+				sessionTransitioned = true;
 			} finally {
-				if (advisorRecordersDetached) {
-					if (sessionTransitioned) this.#advisors.resetSessionState();
-					else this.#advisors.reattachRecorderFeeds();
-				}
+				this.#bash.finishSessionTransition(bashTransition, sessionTransitioned);
 			}
+
+			this.#clearSessionScopedToolState();
+			this.#clearCheckpointRuntimeState();
+			this.setTodoPhases([]);
+			this.#freshProviderSessionId = undefined;
+			this.#clearInheritedProviderPromptCacheKey();
+			this.#syncAgentSessionId();
+			await this.#prewalk.resetForNewSession(this.#agentKind === "main" && cfgPrewalkEnabled.get(this.settings));
+			// Re-apply the configured selector so the new session does not inherit
+			// the previous session's auto-classified effort: auto stays auto but
+			// restarts at the provisional level; a pinned level re-resolves to itself.
+			this.#models.restoreThinkingLevel(this.configuredThinkingLevel());
+			// Drop the frozen system-prompt/tool snapshot and synced message bytes
+			// (mirrors freshSession()/resetSessionContext()): without this the first
+			// post-/new turns keep sending the previous session's StablePrefix, and
+			// #syncAppendOnlyContext only re-runs on model or setting changes.
+			this.agent.appendOnlyContext?.invalidateForModelChange();
+			this.#memory.rekeyForCurrentSessionId();
+			await this.#memory.resetContextForNewTranscript();
+			this.#pendingNextTurnMessages = [];
+			this.#pendingExcludedRows = [];
+			// The abort above may have skipped the loop's final aside poll (issue: stranded
+			// asides survive an aborted turn by design so a resumed session can still see
+			// them); discard here so they cannot leak into the new session's transcript via
+			// the first ordinary prompt's IrcBridge.flushPending(). Bump #sessionGeneration in
+			// the same breath so an aside-queueing call still awaiting normalization for the
+			// outgoing session also drops its record instead of landing in this new one.
+			this.#irc.clearPending();
+			this.#sessionGeneration++;
+			this.#scheduledHiddenNextTurnGeneration = undefined;
+			this.#queuedMessageDrainBlocked = false;
+			this.#usagePreflightReadyForNextModelCall = false;
+
+			this.sessionManager.appendThinkingLevelChange(this.thinkingLevel, this.configuredThinkingLevel());
+			this.sessionManager.appendServiceTierChange(this.#models.serviceTierEntry());
+
+			this.#todo.resetCycle();
+			this.#scheduledPrompts.reload();
+			this.#planReferenceSent = false;
+			this.#planReferencePath = "local://PLAN.md";
+			this.#planReferenceApproved = false;
+			this.#advisors.resetSessionState();
+			advisorRecordersDetached = false;
+			this.#reconnectToAgent();
+			await this.#reconcileSessionAfterSwitch("new");
+			// Drop the process-lifetime context-file cache so the rebuild re-reads
+			// AGENTS.md and friends from disk: the user may have edited them since
+			// the previous session started, and refreshBaseSystemPrompt() re-runs
+			// discovery but would otherwise hit stale cached bytes (issue #9273).
+			// The workspace-roots block must also reflect the new session's
+			// directory set, not the previous session's — refresh before the next
+			// turn goes out.
+			resetCapabilities();
+			this.#transcriptEpoch++;
+			await this.refreshBaseSystemPrompt();
+
+			this.#reseedCostGate();
+			// Emit session_switch event with reason "new" to hooks
+			if (this.#extensionRunner) {
+				await this.#extensionRunner.emit({
+					type: "session_switch",
+					reason: "new",
+					previousSessionFile,
+				});
+			}
+
+			this.#releasePersistedBrowserTabs();
+			return true;
 		} finally {
-			if (finishSessionSwitch) finishSessionSwitch();
+			if (advisorRecordersDetached) {
+				if (sessionTransitioned) this.#advisors.resetSessionState();
+				else this.#advisors.reattachRecorderFeeds();
+			}
 		}
 	}
 
@@ -14119,73 +14106,68 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			}
 		}
 
-		const finishSessionSwitch = await this.#sessionBeforeSwitchReconciler?.();
+		await this.flushToDisk();
+		// Work admitted during the hook or flush awaits would be copied mid-flight.
+		if (requireIdleFor) this.#assertIdleForSnapshot(requireIdleFor);
+		let advisorRecordersDetached = false;
 		try {
-			await this.flushToDisk();
-			// Work admitted during the hook or flush awaits would be copied mid-flight.
-			if (requireIdleFor) this.#assertIdleForSnapshot(requireIdleFor);
-			let advisorRecordersDetached = false;
+			advisorRecordersDetached = true;
+			// Fork keeps the conversation, but still needs a quiet artifact boundary:
+			// stop and settle in-flight advisors before muting their feeds.
+			await this.#advisors.drainAndDetachRecorders();
+			const bashTransition = this.#bash.beginSessionTransition();
+
+			// Fork the session (creates new session file with same entries)
+			let forkResult: { oldSessionFile: string; newSessionFile: string } | undefined;
 			try {
-				advisorRecordersDetached = true;
-				// Fork keeps the conversation, but still needs a quiet artifact boundary:
-				// stop and settle in-flight advisors before muting their feeds.
-				await this.#advisors.drainAndDetachRecorders();
-				const bashTransition = this.#bash.beginSessionTransition();
-
-				// Fork the session (creates new session file with same entries)
-				let forkResult: { oldSessionFile: string; newSessionFile: string } | undefined;
-				try {
-					// No file means fork() is a no-op. Otherwise invalidate admitted
-					// prompt setup before the asynchronous identity rewrite begins.
-					if (previousSessionFile) this.#promptGeneration++;
-					forkResult = await this.sessionManager.fork(this.getSubagentTreeSpend());
-				} catch (error) {
-					this.#bash.finishSessionTransition(bashTransition, false);
-					throw error;
-				}
-				if (!forkResult) {
-					this.#bash.finishSessionTransition(bashTransition, false);
-					return false;
-				}
-				this.#bash.markSessionTransition(bashTransition);
-				this.#bash.finishSessionTransition(bashTransition, true);
-				// The fork clones the transcript and keeps this recovery state running
-				// under a fresh id, so the work already produced is still this session's.
-				this.#recovery.reanchorServedAttribution(previousSessionId);
-				this.#carrySubagentTree(previousSessionId);
-
-				await copySessionArtifacts(forkResult.oldSessionFile, forkResult.newSessionFile);
-
-				// Update agent session ID
-				this.#freshProviderSessionId = undefined;
-				this.#adoptInheritedProviderPromptCacheKey();
-				this.#syncAgentSessionId();
-				// The list is the same, but under a new session id: no list write tells the backend.
-				this.#mirrorTodoPhases();
-				this.#scheduledPrompts.reload();
-				this.#memory.rekeyForCurrentSessionId();
-				this.#advisors.reattachRecorderFeeds();
-				advisorRecordersDetached = false;
-				await this.#memory.resetContextForNewTranscript();
-
-				this.#recordActivation();
-				await this.#reconcileSessionAfterSwitch("fork");
-
-				// Emit session_switch event with reason "fork" to hooks
-				if (this.#extensionRunner) {
-					await this.#extensionRunner.emit({
-						type: "session_switch",
-						reason: "fork",
-						previousSessionFile,
-					});
-				}
-
-				return true;
-			} finally {
-				if (advisorRecordersDetached) this.#advisors.reattachRecorderFeeds();
+				// No file means fork() is a no-op. Otherwise invalidate admitted
+				// prompt setup before the asynchronous identity rewrite begins.
+				if (previousSessionFile) this.#promptGeneration++;
+				forkResult = await this.sessionManager.fork(this.getSubagentTreeSpend());
+			} catch (error) {
+				this.#bash.finishSessionTransition(bashTransition, false);
+				throw error;
 			}
+			if (!forkResult) {
+				this.#bash.finishSessionTransition(bashTransition, false);
+				return false;
+			}
+			this.#bash.markSessionTransition(bashTransition);
+			this.#bash.finishSessionTransition(bashTransition, true);
+			// The fork clones the transcript and keeps this recovery state running
+			// under a fresh id, so the work already produced is still this session's.
+			this.#recovery.reanchorServedAttribution(previousSessionId);
+			this.#carrySubagentTree(previousSessionId);
+
+			await copySessionArtifacts(forkResult.oldSessionFile, forkResult.newSessionFile);
+
+			// Update agent session ID
+			this.#freshProviderSessionId = undefined;
+			this.#adoptInheritedProviderPromptCacheKey();
+			this.#syncAgentSessionId();
+			// The list is the same, but under a new session id: no list write tells the backend.
+			this.#mirrorTodoPhases();
+			this.#scheduledPrompts.reload();
+			this.#memory.rekeyForCurrentSessionId();
+			this.#advisors.reattachRecorderFeeds();
+			advisorRecordersDetached = false;
+			await this.#memory.resetContextForNewTranscript();
+
+			this.#recordActivation();
+			await this.#reconcileSessionAfterSwitch("fork");
+
+			// Emit session_switch event with reason "fork" to hooks
+			if (this.#extensionRunner) {
+				await this.#extensionRunner.emit({
+					type: "session_switch",
+					reason: "fork",
+					previousSessionFile,
+				});
+			}
+
+			return true;
 		} finally {
-			if (finishSessionSwitch) finishSessionSwitch();
+			if (advisorRecordersDetached) this.#advisors.reattachRecorderFeeds();
 		}
 	}
 
@@ -15462,9 +15444,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	 * streaming assistant text so the model sees the half-finished response
 	 * rather than missing context.
 	 */
-	async runEphemeralTurn(
-		args: EphemeralTurnOptions & { baseMessages?: AgentMessage[] },
-	): Promise<EphemeralTurnResult> {
+	async runEphemeralTurn(args: EphemeralTurnOptions): Promise<EphemeralTurnResult> {
 		const model = this.model;
 		if (!model) {
 			throw new Error("No active model on session");
@@ -15511,13 +15491,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		// Created with the snapshot so the entry sits on the leaf the turn read.
 		const usageReporter =
 			args.onUsage ?? (args.purpose ? journalCompletion(this.sessionManager, { purpose: args.purpose }) : undefined);
-		const snapshot = this.#buildEphemeralSnapshot(
-			args.promptText,
-			history,
-			promptImages,
-			args.conversationKey,
-			args.baseMessages,
-		);
+		const snapshot = this.#buildEphemeralSnapshot(args.promptText, history, promptImages, args.conversationKey);
 		const llmMessages = await this.convertMessagesToLlm(snapshot, args.signal, model);
 		assertEphemeralTurnReady();
 		const sideContext = await this.agent.buildSideRequestContext(llmMessages, undefined, args.signal);
@@ -15682,10 +15656,9 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		history?: readonly AgentMessage[],
 		images?: ImageContent[],
 		conversationKey?: string,
-		baseMessages?: AgentMessage[],
 	): AgentMessage[] {
-		const messages = baseMessages ? structuredClone(baseMessages) : [...this.messages];
-		const streaming = baseMessages ? undefined : this.agent.state.streamMessage;
+		const messages = [...this.messages];
+		const streaming = this.agent.state.streamMessage;
 		if (streaming && streaming.role === "assistant" && Array.isArray(streaming.content)) {
 			const preservedBlocks: AssistantMessage["content"] = [];
 			// Preserve thinking blocks: DeepSeek-class encoders replay them as
@@ -15823,406 +15796,395 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			}
 		}
 
-		// Fura fork: quiesce (drain a /btw, stop live commands) before the abort, so a refused
-		// quiesce leaves the source session untouched.
-		const finishSessionSwitch = await this.#sessionBeforeSwitchReconciler?.();
+		this.#disconnectFromAgent();
+		await this.abort({ goalReason: "internal" });
+		await this.#sessionBeforeSwitchReconciler?.();
+
+		await this.#bash.flushPending();
+		this.#flushExcludedRows();
+		// Flush pending writes before switching so restore snapshots reflect committed state.
+		await this.sessionManager.flush();
+		const previousSessionState = this.sessionManager.captureState();
+		const previousObfuscator = this.#obfuscator;
+		const bashTransition = this.#bash.beginSessionTransition();
+		// Only same-session reloads compare against the prior context to detect
+		// rollback edits (`#didSessionMessagesChange` below). Building it for a
+		// different-session switch is a pure waste — and on huge pre-fix sessions
+		// it materializes every persisted snapcompact frame plus the
+		// `openaiRemoteCompaction.replacementHistory` payload into messages,
+		// blowing the heap before the new session even loads (issue #3846). The
+		// error-recovery path rebuilds the context on demand from the restored
+		// state instead.
+		const previousSessionContext = switchingToDifferentSession ? undefined : this.buildDisplaySessionContext();
+		// switchSession replaces these arrays wholesale during load/rollback, so retaining
+		// the existing message objects is sufficient and avoids structured-clone failures for
+		// extension/custom metadata that is valid to persist but not cloneable.
+		const previousAgentMessages = [...this.agent.state.messages];
+		const previousSteeringMessages = [...this.agent.peekSteeringQueue()];
+		const previousFollowUpMessages = [...this.agent.peekFollowUpQueue()];
+		const previousPendingNextTurnMessages = [...this.#pendingNextTurnMessages];
+		const previousScheduledHiddenNextTurnGeneration = this.#scheduledHiddenNextTurnGeneration;
+		const previousQueuedMessageDrainBlocked = this.#queuedMessageDrainBlocked;
+		const previousUsagePreflightReadyForNextModelCall = this.#usagePreflightReadyForNextModelCall;
+		const previousUsagePreflightReadyModel = this.#usagePreflightReadyModel;
+		const previousModel = this.model;
+		const previousThinkingLevel = this.thinkingLevel;
+		const previousAutoThinking = this.isAutoThinking;
+		const previousAutoResolvedLevel = this.autoResolvedThinkingLevel();
+		const previousServiceTierByFamily = this.serviceTierByFamily;
+		const previousTools = [...this.agent.state.tools];
+		const previousBaseSystemPrompt = this.#tools.baseSystemPrompt;
+		const previousSystemPromptSources = this.#tools.systemPromptSources;
+		const previousSystemPrompt = this.agent.state.systemPrompt;
+		const previousBaseSystemPromptBeforeMemoryPromotion = this.#memory.promotionSnapshot;
+		const previousFreshProviderSessionId = this.#freshProviderSessionId;
+		const previousInheritedProviderPromptCacheKey = this.#inheritedProviderPromptCacheKey;
+		const previousTaskSiblingCandidate = this.sessionManager.getTaskSiblingCandidate();
+
+		// Snapshot the full checkpoint runtime state: the success path calls
+		// #rehydrateCheckpointRewindState(), which clears and rebuilds all four
+		// fields from the target branch. On rollback every one must be restored,
+		// or a failed switch leaks the target session's checkpoint state.
+		const previousCheckpointState = this.#checkpointState;
+		const previousPendingRewindReport = this.#pendingRewindReport;
+		const previousLastCompletedRewind = this.#lastCompletedRewind;
+		const previousRewoundToolResultIds = new Set(this.#rewoundToolResultIds);
+
+		this.agent.clearAllQueues();
+		this.#holdQueuedMessages([...previousSteeringMessages, ...previousFollowUpMessages]);
+		// Same rationale as newSession: an aborted turn can skip its final aside poll,
+		// stranding IRC/extension asides meant for the outgoing transcript. Snapshot so a
+		// rolled-back switch (catch block below) restores them for the still-live session.
+		// #sessionGeneration bumps in the same breath (and rolls back with it) so an
+		// aside-queueing call still awaiting normalization when the switch started drops its
+		// record on success but stays valid if the switch is rolled back to this same session.
+		const previousIrcPending = this.#irc.clearPending();
+		const previousSessionGeneration = this.#sessionGeneration++;
+		const generationSettled = Promise.withResolvers<void>();
+		const previousSessionGenerationSettled = this.#sessionGenerationSettled;
+		this.#sessionGenerationSettled = generationSettled.promise;
+		this.#pendingNextTurnMessages = [];
+		this.#pendingExcludedRows = [];
+		this.#scheduledHiddenNextTurnGeneration = undefined;
+		this.#queuedMessageDrainBlocked = false;
+		this.#usagePreflightReadyForNextModelCall = false;
+		this.#usagePreflightReadyModel = undefined;
+
+		let cwdChangeTarget: string | undefined;
 		try {
-			this.#disconnectFromAgent();
-			await this.abort({ goalReason: "internal" });
-			await this.#bash.flushPending();
-			this.#flushExcludedRows();
-			// Flush pending writes before switching so restore snapshots reflect committed state.
-			await this.sessionManager.flush();
-			const previousSessionState = this.sessionManager.captureState();
-			const previousObfuscator = this.#obfuscator;
-			const bashTransition = this.#bash.beginSessionTransition();
-			// Only same-session reloads compare against the prior context to detect
-			// rollback edits (`#didSessionMessagesChange` below). Building it for a
-			// different-session switch is a pure waste — and on huge pre-fix sessions
-			// it materializes every persisted snapcompact frame plus the
-			// `openaiRemoteCompaction.replacementHistory` payload into messages,
-			// blowing the heap before the new session even loads (issue #3846). The
-			// error-recovery path rebuilds the context on demand from the restored
-			// state instead.
-			const previousSessionContext = switchingToDifferentSession ? undefined : this.buildDisplaySessionContext();
-			// switchSession replaces these arrays wholesale during load/rollback, so retaining
-			// the existing message objects is sufficient and avoids structured-clone failures for
-			// extension/custom metadata that is valid to persist but not cloneable.
-			const previousAgentMessages = [...this.agent.state.messages];
-			const previousSteeringMessages = [...this.agent.peekSteeringQueue()];
-			const previousFollowUpMessages = [...this.agent.peekFollowUpQueue()];
-			const previousPendingNextTurnMessages = [...this.#pendingNextTurnMessages];
-			const previousScheduledHiddenNextTurnGeneration = this.#scheduledHiddenNextTurnGeneration;
-			const previousQueuedMessageDrainBlocked = this.#queuedMessageDrainBlocked;
-			const previousUsagePreflightReadyForNextModelCall = this.#usagePreflightReadyForNextModelCall;
-			const previousUsagePreflightReadyModel = this.#usagePreflightReadyModel;
-			const previousModel = this.model;
-			const previousThinkingLevel = this.thinkingLevel;
-			const previousAutoThinking = this.isAutoThinking;
-			const previousAutoResolvedLevel = this.autoResolvedThinkingLevel();
-			const previousServiceTierByFamily = this.serviceTierByFamily;
-			const previousTools = [...this.agent.state.tools];
-			const previousBaseSystemPrompt = this.#tools.baseSystemPrompt;
-			const previousSystemPromptSources = this.#tools.systemPromptSources;
-			const previousSystemPrompt = this.agent.state.systemPrompt;
-			const previousBaseSystemPromptBeforeMemoryPromotion = this.#memory.promotionSnapshot;
-			const previousFreshProviderSessionId = this.#freshProviderSessionId;
-			const previousInheritedProviderPromptCacheKey = this.#inheritedProviderPromptCacheKey;
-			const previousTaskSiblingCandidate = this.sessionManager.getTaskSiblingCandidate();
-
-			// Snapshot the full checkpoint runtime state: the success path calls
-			// #rehydrateCheckpointRewindState(), which clears and rebuilds all four
-			// fields from the target branch. On rollback every one must be restored,
-			// or a failed switch leaks the target session's checkpoint state.
-			const previousCheckpointState = this.#checkpointState;
-			const previousPendingRewindReport = this.#pendingRewindReport;
-			const previousLastCompletedRewind = this.#lastCompletedRewind;
-			const previousRewoundToolResultIds = new Set(this.#rewoundToolResultIds);
-
-			this.agent.clearAllQueues();
-			this.#holdQueuedMessages([...previousSteeringMessages, ...previousFollowUpMessages]);
-			// Same rationale as newSession: an aborted turn can skip its final aside poll,
-			// stranding IRC/extension asides meant for the outgoing transcript. Snapshot so a
-			// rolled-back switch (catch block below) restores them for the still-live session.
-			// #sessionGeneration bumps in the same breath (and rolls back with it) so an
-			// aside-queueing call still awaiting normalization when the switch started drops its
-			// record on success but stays valid if the switch is rolled back to this same session.
-			const previousIrcPending = this.#irc.clearPending();
-			const previousSessionGeneration = this.#sessionGeneration++;
-			const generationSettled = Promise.withResolvers<void>();
-			const previousSessionGenerationSettled = this.#sessionGenerationSettled;
-			this.#sessionGenerationSettled = generationSettled.promise;
-			this.#pendingNextTurnMessages = [];
-			this.#pendingExcludedRows = [];
-			this.#scheduledHiddenNextTurnGeneration = undefined;
-			this.#queuedMessageDrainBlocked = false;
-			this.#usagePreflightReadyForNextModelCall = false;
-			this.#usagePreflightReadyModel = undefined;
-
-			let cwdChangeTarget: string | undefined;
-			try {
-				if (switchingToDifferentSession) {
-					// Stop and settle in-flight advisors while the old-session feeds can
-					// still observe message_end, then mute before swapping files.
-					await this.#advisors.drainAndDetachRecorders();
-				}
-				// The file may be reloaded at the same path with a different latest contract (or the
-				// switch rolled back via restoreState); re-read it on the next model call either way.
-				this.#sessionInit = undefined;
-				await this.sessionManager.setSessionFile(sessionPath);
-				this.#bash.markSessionTransition(bashTransition);
-				const newCwd = this.sessionManager.getCwd();
-				const recordedCwd = this.sessionManager.getRecordedCwd() ?? previousSessionState.cwd;
-				if (options?.preserveLocalCwd) {
-					this.sessionManager.setCwdWithoutRelocation(previousSessionState.cwd);
-				} else {
-					const previousCwd = normalizePathForComparison(previousSessionState.cwd);
-					const recordedCwdChanged = normalizePathForComparison(recordedCwd) !== previousCwd;
-					if (!options?.onCwdChange && recordedCwdChanged) {
-						throw SESSION_CWD_CHANGE_REJECTED;
-					}
-					if (options?.onCwdChange) {
-						if (normalizePathForComparison(newCwd) !== previousCwd) {
-							cwdChangeTarget = newCwd;
-							if (!(await options.onCwdChange(newCwd, previousSessionState.cwd))) {
-								throw SESSION_CWD_CHANGE_REJECTED;
-							}
-						}
-					}
-				}
-				if (switchingToDifferentSession) {
-					this.#freshProviderSessionId = undefined;
-					this.#adoptInheritedProviderPromptCacheKey();
-					// The outgoing session's parent-derived family candidate is scoped
-					// to it; the resumed session's own header decides affinity from here.
-					this.sessionManager.clearTaskSiblingCandidate();
-				}
-				this.#syncAgentSessionId(undefined, false);
-				this.#memory.rekeyForCurrentSessionId();
-
-				let sessionContext = this.buildDisplaySessionContext();
-				// Resolve the target's model before announcing the switch, so an
-				// unrestorable one rolls back before any hook sees the target session.
-				const targetModelStrings = getRestorableSessionModels(
-					sessionContext.models,
-					this.sessionManager.getLastModelChangeRole(),
-				);
-				let targetModel = explicitModel;
-				let modelFallbackWarning: string | undefined;
-				if (!targetModel && !options?.keepModel && targetModelStrings.length > 0) {
-					targetModel = await this.#resolveSessionModel(targetModelStrings);
-					if (!targetModel && switchingToDifferentSession) {
-						// Like startup resume: never hand the transcript to a model the
-						// session did not choose unless a UI can say so.
-						if (!this.#allowSessionModelFallback || !cfgRetryModelFallback.get(this.settings)) {
-							throw new Error(`Could not restore model ${targetModelStrings[0]}`);
-						}
-						const currentModel = this.model;
-						modelFallbackWarning = currentModel
-							? `Could not restore model ${targetModelStrings[0]}. Using ${currentModel.provider}/${currentModel.id}`
-							: `Could not restore model ${targetModelStrings[0]}`;
-					}
-				}
-				// The first build was read by the departing model; rebuild it for the
-				// model this session is about to adopt when that one sizes the archive
-				// differently or stands on another compaction boundary.
-				if (
-					targetModel &&
-					(frameDataBytesBudget(targetModel) !== frameDataBytesBudget(this.model) ||
-						this.#providerBoundary.readsOtherCompaction(targetModel, this.model))
-				) {
-					sessionContext = this.buildDisplaySessionContext(targetModel);
-				}
-				const didReloadConversationChange =
-					previousSessionContext !== undefined &&
-					didSessionMessagesChange(previousSessionContext.messages, sessionContext.messages);
-				this.#rehydrateCheckpointRewindState();
-
-				// As on /new: the outgoing session's background jobs share this agent id, so their
-				// results would otherwise land in the resumed transcript. Cancelled after the cwd and
-				// model checks, so a rejected switch keeps them, and before hooks hear of the switch,
-				// so jobs they start belong to the resumed session. Deliveries are held until now.
-				if (switchingToDifferentSession) this.#cancelOwnAsyncJobs();
-
-				this.#reseedCostGate();
-				await this.#secrets.load(
-					this.sessionManager.getBranch(),
-					switchingToDifferentSession ? undefined : previousObfuscator?.getNamedSecrets(),
-				);
-				// Emit session_switch event to hooks
-				if (this.#extensionRunner) {
-					await this.#extensionRunner.emit({
-						type: "session_switch",
-						reason: "resume",
-						previousSessionFile,
-					});
-				}
-
-				// Persisted once the switch can no longer roll back, below.
-				this.agent.replaceMessages(sessionContext.messages);
-				this.#reseedTokenRate();
-				this.#advisors.resetSessionState({ preserveCost: true });
-				this.#todo.syncFromBranch();
-				this.#scheduledPrompts.reload();
-				this.#syncBranchRegistries();
-				if (switchingToDifferentSession) {
-					this.#closeAllProviderSessions("session switch");
-				} else if (didReloadConversationChange) {
-					this.#closeAllProviderSessions("session reload");
-				}
-
-				if (targetModel) {
-					const currentModel = this.model;
-					const shouldResetProviderState =
-						switchingToDifferentSession ||
-						(currentModel !== undefined &&
-							(!routedModelsAreEqual(currentModel, targetModel) || currentModel.api !== targetModel.api));
-					if (shouldResetProviderState) {
-						await this.#setModelWithProviderSessionReset(targetModel);
-					} else {
-						this.agent.setModel(targetModel);
-					}
-					// Saved selectors may carry a thinking suffix; compare resolved models.
-					const savedModel =
-						targetModelStrings.length > 0
-							? resolveSessionModelSelector(this.#modelRegistry, targetModelStrings[0])?.model
-							: undefined;
-					if (explicitModel && !routedModelsAreEqual(savedModel, targetModel)) {
-						this.sessionManager.appendModelChange(formatModelStringWithRouting(targetModel));
-					}
-				}
-
-				const model = this.model;
-				if (model) {
-					const interruptedTurnAbort = createInterruptedTurnAbortMessage(this.sessionManager.getBranch(), {
-						api: model.api,
-						provider: model.provider,
-						model: model.id,
-					});
-					if (interruptedTurnAbort) {
-						this.sessionManager.appendMessage(interruptedTurnAbort);
-						sessionContext = this.buildDisplaySessionContext();
-						this.agent.replaceMessages(sessionContext.messages);
-					}
-				}
-
-				const hasThinkingEntry = this.sessionManager
-					.getBranch()
-					.some(entry => entry.type === "thinking_level_change");
-				const hasServiceTierEntry = this.sessionManager
-					.getBranch()
-					.some(entry => entry.type === "service_tier_change");
-				const defaultThinkingLevel = parseConfiguredThinkingLevel(cfgDefaultThinkingLevel.get(this.settings));
-				const configuredServiceTierByFamily = cfgTiers.get(this.settings);
-				// Restore the thinking selector. Each change persists the configured
-				// selector (`auto` or a concrete level), so prefer it: an `auto` session
-				// resumes in auto mode (reclassifying the next turn) instead of freezing at
-				// the last resolved level. Entries written before the `configured` field
-				// existed fall back to the concrete level (legacy pin-on-resume behavior).
-				// With no thinking entry, fall back to the global default so fresh sessions
-				// still classify their first turn.
-				const restoredConfigured = sessionContext.configuredThinkingLevel;
-				const restoredThinkingLevel: ConfiguredThinkingLevel | undefined =
-					hasThinkingEntry || (defaultThinkingLevel === AUTO_THINKING && sessionContext.thinkingLevel !== "off")
-						? restoredConfigured === AUTO_THINKING
-							? AUTO_THINKING
-							: (sessionContext.thinkingLevel as ThinkingLevel | undefined)
-						: defaultThinkingLevel;
-				this.#models.restoreThinkingLevel(restoredThinkingLevel);
-				this.#models.restoreServiceTiers(
-					hasServiceTierEntry ? (sessionContext.serviceTier ?? {}) : configuredServiceTierByFamily,
-				);
-				this.#restoreSamplingOverrides();
-
-				if (switchingToDifferentSession) {
-					await this.#memory.resetContextForNewTranscript();
-				}
-				// The switch has committed: a rolled-back one must not write the target's journal.
-				this.#persistRebuiltEvalStateContext(this.agent.state.messages);
-				if (switchingToDifferentSession || didReloadConversationChange) {
-					this.#clearSessionScopedToolState({ sameSession: !switchingToDifferentSession });
-					this.#prunedTerminalFailure = undefined;
-				}
-				this.#reconnectToAgent();
-				await this.#reconcileSessionAfterSwitch("resume");
-				// Refresh the workspace-roots block to match the resumed session's directory set.
-				// Wrapped so a rebuild failure (e.g. a gate that intentionally fails in tests)
-				// doesn't roll back an otherwise-successful session switch.
-				try {
-					await this.refreshBaseSystemPrompt();
-				} catch (refreshErr) {
-					logger.warn("Failed to refresh system prompt after session switch", {
-						targetSessionFile: sessionPath,
-						error: String(refreshErr),
-					});
-				}
-				// Hand the ledger over to the session that just took over, and only once the
-				// switch has committed: an earlier swap would be lost work if any step above
-				// rolled it back. The target's own advisor transcripts are the record of what
-				// it already spent, so a session with history resumes with its total instead
-				// of restarting at zero.
-				if (switchingToDifferentSession) {
-					const providersBySlug = new Map<string, Set<string>>();
-					const costs = await loadAdvisorTranscriptCosts(this.sessionFile, { providersBySlug });
-					this.#advisors.restoreCost(costs, providersBySlug);
-				}
-				this.#bash.finishSessionTransition(bashTransition, true);
-				// Keep the old reservations during rollback; the target is committed now,
-				// so the snapshotted old queues can no longer be restored.
-				this.#releaseTtsrReservations(previousSteeringMessages);
-				this.#releaseTtsrReservations(previousFollowUpMessages);
-				this.#releaseHeldQueuedMessages([...previousSteeringMessages, ...previousFollowUpMessages]);
-				if (previousSessionState.sessionId !== this.sessionManager.getSessionId()) {
-					this.#notifySessionChangeCallbacks();
-				}
-				generationSettled.resolve();
-				this.#sessionGenerationSettled = previousSessionGenerationSettled;
-				if (modelFallbackWarning) {
-					if (options?.onModelFallback) options.onModelFallback(modelFallbackWarning);
-					else this.emitNotice("warning", modelFallbackWarning);
-				}
-				if (switchingToDifferentSession) {
-					this.#recordActivation();
-					this.#releasePersistedBrowserTabs();
-				}
-				return true;
-			} catch (error) {
-				this.sessionManager.restoreState(previousSessionState);
-				this.#secrets.restore(previousObfuscator);
-				this.#restoreSamplingOverrides();
-				this.#freshProviderSessionId = previousFreshProviderSessionId;
-				this.#syncAgentSessionId(previousSessionState.sessionId, false);
-				this.#memory.rekeyForCurrentSessionId();
-				this.agent.setTools(previousTools);
-				this.#tools.restoreBaseSystemPrompt(previousBaseSystemPrompt, previousSystemPromptSources);
-				this.#memory.restorePromotionSnapshot(previousBaseSystemPromptBeforeMemoryPromotion);
-				this.agent.setSystemPrompt(previousSystemPrompt);
-				this.agent.replaceMessages(previousAgentMessages);
-				this.agent.replaceQueues(
-					this.#releaseHeldQueuedMessages(previousSteeringMessages),
-					this.#releaseHeldQueuedMessages(previousFollowUpMessages),
-				);
-				this.#irc.restorePending(previousIrcPending);
-				this.#sessionGeneration = previousSessionGeneration;
-				generationSettled.resolve();
-				this.#sessionGenerationSettled = previousSessionGenerationSettled;
-				this.#pendingNextTurnMessages = previousPendingNextTurnMessages;
-				this.#scheduledHiddenNextTurnGeneration = previousScheduledHiddenNextTurnGeneration;
-				this.#queuedMessageDrainBlocked = previousQueuedMessageDrainBlocked;
-				this.#usagePreflightReadyForNextModelCall = previousUsagePreflightReadyForNextModelCall;
-				this.#usagePreflightReadyModel = previousUsagePreflightReadyModel;
-				this.#inheritedProviderPromptCacheKey = previousInheritedProviderPromptCacheKey;
-				if (previousTaskSiblingCandidate !== undefined) {
-					this.sessionManager.setTaskSiblingCandidate(previousTaskSiblingCandidate);
-				}
-				this.#checkpointState = previousCheckpointState;
-				this.#pendingRewindReport = previousPendingRewindReport;
-				this.#lastCompletedRewind = previousLastCompletedRewind;
-				this.#rewoundToolResultIds = previousRewoundToolResultIds;
-				// The try block may have already reached #setModelWithProviderSessionReset
-				// for the target session's model, which emits `model_changed` for it.
-				// Restoring here bypasses that method (it also resets provider-session
-				// state we're already unwinding above), so if the rollback actually
-				// changes the model back, emit the corrective event ourselves —
-				// otherwise ACP/RPC/TUI keep advertising the never-committed target.
-				// Deferred until after restoreThinkingSnapshot below: #emit's listeners
-				// (ACP's #handleLifetimeEvent -> #pushConfigOptionUpdate) read
-				// session state synchronously before their first await, so emitting
-				// here — before the target session's thinking level is unwound —
-				// would push a { previousModel, target-session-thinking } config that
-				// was never a real session state.
-				let modelRolledBack = false;
-				if (previousModel) {
-					const rolledBackModel = this.model;
-					this.agent.setModel(previousModel);
-					modelRolledBack = !routedModelsAreEqual(rolledBackModel, previousModel);
-				}
-				this.#models.restoreThinkingSnapshot(
-					previousThinkingLevel,
-					previousAutoThinking,
-					previousAutoResolvedLevel,
-				);
-				this.#models.restoreServiceTiers(previousServiceTierByFamily);
-				if (modelRolledBack) {
-					this.#emit({ type: "model_changed" });
-				}
-				this.#todo.syncFromBranch();
-				this.#scheduledPrompts.reload();
-				this.#syncBranchRegistries();
-				this.#advisors.resetAllRuntimes();
-				this.#advisors.reattachRecorderFeeds();
-				this.#reconnectToAgent();
-				try {
-					await this.#sessionSwitchReconciler?.("resume");
-				} catch (reconcileError) {
-					logger.warn("Failed to reconcile session mode after switch rollback", {
-						targetSessionFile: sessionPath,
-						error: String(reconcileError),
-					});
-				}
-				if (cwdChangeTarget && error !== SESSION_CWD_CHANGE_REJECTED && options?.onCwdChange) {
-					let rollbackFailure: string | undefined;
-					try {
-						if (!(await options.onCwdChange(previousSessionState.cwd, cwdChangeTarget))) {
-							rollbackFailure = "cwd rollback was rejected";
-						}
-					} catch (rollbackError) {
-						rollbackFailure = `cwd rollback failed: ${rollbackError instanceof Error ? rollbackError.message : String(rollbackError)}`;
-					}
-					if (rollbackFailure) {
-						this.beginDispose();
-						this.#bash.finishSessionTransition(bashTransition, false);
-						logger.warn("Failed to restore cwd after session switch", { cwd: previousSessionState.cwd });
-						const original = error instanceof Error ? error.message : String(error);
-						throw new Error(`${original} (${rollbackFailure}; the process may remain in ${cwdChangeTarget})`);
-					}
-				}
-				this.#bash.finishSessionTransition(bashTransition, false);
-				if (error === SESSION_CWD_CHANGE_REJECTED) return false;
-				throw error;
+			if (switchingToDifferentSession) {
+				// Stop and settle in-flight advisors while the old-session feeds can
+				// still observe message_end, then mute before swapping files.
+				await this.#advisors.drainAndDetachRecorders();
 			}
-		} finally {
-			if (finishSessionSwitch) finishSessionSwitch();
+			// The file may be reloaded at the same path with a different latest contract (or the
+			// switch rolled back via restoreState); re-read it on the next model call either way.
+			this.#sessionInit = undefined;
+			await this.sessionManager.setSessionFile(sessionPath);
+			this.#bash.markSessionTransition(bashTransition);
+			const newCwd = this.sessionManager.getCwd();
+			const recordedCwd = this.sessionManager.getRecordedCwd() ?? previousSessionState.cwd;
+			if (options?.preserveLocalCwd) {
+				this.sessionManager.setCwdWithoutRelocation(previousSessionState.cwd);
+			} else {
+				const previousCwd = normalizePathForComparison(previousSessionState.cwd);
+				const recordedCwdChanged = normalizePathForComparison(recordedCwd) !== previousCwd;
+				if (!options?.onCwdChange && recordedCwdChanged) {
+					throw SESSION_CWD_CHANGE_REJECTED;
+				}
+				if (options?.onCwdChange) {
+					if (normalizePathForComparison(newCwd) !== previousCwd) {
+						cwdChangeTarget = newCwd;
+						if (!(await options.onCwdChange(newCwd, previousSessionState.cwd))) {
+							throw SESSION_CWD_CHANGE_REJECTED;
+						}
+					}
+				}
+			}
+			if (switchingToDifferentSession) {
+				this.#freshProviderSessionId = undefined;
+				this.#adoptInheritedProviderPromptCacheKey();
+				// The outgoing session's parent-derived family candidate is scoped
+				// to it; the resumed session's own header decides affinity from here.
+				this.sessionManager.clearTaskSiblingCandidate();
+			}
+			this.#syncAgentSessionId(undefined, false);
+			this.#memory.rekeyForCurrentSessionId();
+
+			let sessionContext = this.buildDisplaySessionContext();
+			// Resolve the target's model before announcing the switch, so an
+			// unrestorable one rolls back before any hook sees the target session.
+			const targetModelStrings = getRestorableSessionModels(
+				sessionContext.models,
+				this.sessionManager.getLastModelChangeRole(),
+			);
+			let targetModel = explicitModel;
+			let modelFallbackWarning: string | undefined;
+			if (!targetModel && !options?.keepModel && targetModelStrings.length > 0) {
+				targetModel = await this.#resolveSessionModel(targetModelStrings);
+				if (!targetModel && switchingToDifferentSession) {
+					// Like startup resume: never hand the transcript to a model the
+					// session did not choose unless a UI can say so.
+					if (!this.#allowSessionModelFallback || !cfgRetryModelFallback.get(this.settings)) {
+						throw new Error(`Could not restore model ${targetModelStrings[0]}`);
+					}
+					const currentModel = this.model;
+					modelFallbackWarning = currentModel
+						? `Could not restore model ${targetModelStrings[0]}. Using ${currentModel.provider}/${currentModel.id}`
+						: `Could not restore model ${targetModelStrings[0]}`;
+				}
+			}
+			// The first build was read by the departing model; rebuild it for the
+			// model this session is about to adopt when that one sizes the archive
+			// differently or stands on another compaction boundary.
+			if (
+				targetModel &&
+				(frameDataBytesBudget(targetModel) !== frameDataBytesBudget(this.model) ||
+					this.#providerBoundary.readsOtherCompaction(targetModel, this.model))
+			) {
+				sessionContext = this.buildDisplaySessionContext(targetModel);
+			}
+			const didReloadConversationChange =
+				previousSessionContext !== undefined &&
+				didSessionMessagesChange(previousSessionContext.messages, sessionContext.messages);
+			this.#rehydrateCheckpointRewindState();
+
+			// As on /new: the outgoing session's background jobs share this agent id, so their
+			// results would otherwise land in the resumed transcript. Cancelled after the cwd and
+			// model checks, so a rejected switch keeps them, and before hooks hear of the switch,
+			// so jobs they start belong to the resumed session. Deliveries are held until now.
+			if (switchingToDifferentSession) this.#cancelOwnAsyncJobs();
+
+			this.#reseedCostGate();
+			await this.#secrets.load(
+				this.sessionManager.getBranch(),
+				switchingToDifferentSession ? undefined : previousObfuscator?.getNamedSecrets(),
+			);
+			// Emit session_switch event to hooks
+			if (this.#extensionRunner) {
+				await this.#extensionRunner.emit({
+					type: "session_switch",
+					reason: "resume",
+					previousSessionFile,
+				});
+			}
+
+			// Persisted once the switch can no longer roll back, below.
+			this.agent.replaceMessages(sessionContext.messages);
+			this.#reseedTokenRate();
+			this.#advisors.resetSessionState({ preserveCost: true });
+			this.#todo.syncFromBranch();
+			this.#scheduledPrompts.reload();
+			this.#syncBranchRegistries();
+			if (switchingToDifferentSession) {
+				this.#closeAllProviderSessions("session switch");
+			} else if (didReloadConversationChange) {
+				this.#closeAllProviderSessions("session reload");
+			}
+
+			if (targetModel) {
+				const currentModel = this.model;
+				const shouldResetProviderState =
+					switchingToDifferentSession ||
+					(currentModel !== undefined &&
+						(!routedModelsAreEqual(currentModel, targetModel) || currentModel.api !== targetModel.api));
+				if (shouldResetProviderState) {
+					await this.#setModelWithProviderSessionReset(targetModel);
+				} else {
+					this.agent.setModel(targetModel);
+				}
+				// Saved selectors may carry a thinking suffix; compare resolved models.
+				const savedModel =
+					targetModelStrings.length > 0
+						? resolveSessionModelSelector(this.#modelRegistry, targetModelStrings[0])?.model
+						: undefined;
+				if (explicitModel && !routedModelsAreEqual(savedModel, targetModel)) {
+					this.sessionManager.appendModelChange(formatModelStringWithRouting(targetModel));
+				}
+			}
+
+			const model = this.model;
+			if (model) {
+				const interruptedTurnAbort = createInterruptedTurnAbortMessage(this.sessionManager.getBranch(), {
+					api: model.api,
+					provider: model.provider,
+					model: model.id,
+				});
+				if (interruptedTurnAbort) {
+					this.sessionManager.appendMessage(interruptedTurnAbort);
+					sessionContext = this.buildDisplaySessionContext();
+					this.agent.replaceMessages(sessionContext.messages);
+				}
+			}
+
+			const hasThinkingEntry = this.sessionManager.getBranch().some(entry => entry.type === "thinking_level_change");
+			const hasServiceTierEntry = this.sessionManager
+				.getBranch()
+				.some(entry => entry.type === "service_tier_change");
+			const defaultThinkingLevel = parseConfiguredThinkingLevel(cfgDefaultThinkingLevel.get(this.settings));
+			const configuredServiceTierByFamily = cfgTiers.get(this.settings);
+			// Restore the thinking selector. Each change persists the configured
+			// selector (`auto` or a concrete level), so prefer it: an `auto` session
+			// resumes in auto mode (reclassifying the next turn) instead of freezing at
+			// the last resolved level. Entries written before the `configured` field
+			// existed fall back to the concrete level (legacy pin-on-resume behavior).
+			// With no thinking entry, fall back to the global default so fresh sessions
+			// still classify their first turn.
+			const restoredConfigured = sessionContext.configuredThinkingLevel;
+			const restoredThinkingLevel: ConfiguredThinkingLevel | undefined =
+				hasThinkingEntry || (defaultThinkingLevel === AUTO_THINKING && sessionContext.thinkingLevel !== "off")
+					? restoredConfigured === AUTO_THINKING
+						? AUTO_THINKING
+						: (sessionContext.thinkingLevel as ThinkingLevel | undefined)
+					: defaultThinkingLevel;
+			this.#models.restoreThinkingLevel(restoredThinkingLevel);
+			this.#models.restoreServiceTiers(
+				hasServiceTierEntry ? (sessionContext.serviceTier ?? {}) : configuredServiceTierByFamily,
+			);
+			this.#restoreSamplingOverrides();
+
+			if (switchingToDifferentSession) {
+				await this.#memory.resetContextForNewTranscript();
+			}
+			// The switch has committed: a rolled-back one must not write the target's journal.
+			this.#persistRebuiltEvalStateContext(this.agent.state.messages);
+			if (switchingToDifferentSession || didReloadConversationChange) {
+				this.#clearSessionScopedToolState({ sameSession: !switchingToDifferentSession });
+				this.#prunedTerminalFailure = undefined;
+			}
+			this.#reconnectToAgent();
+			await this.#reconcileSessionAfterSwitch("resume");
+			// Refresh the workspace-roots block to match the resumed session's directory set.
+			// Wrapped so a rebuild failure (e.g. a gate that intentionally fails in tests)
+			// doesn't roll back an otherwise-successful session switch.
+			try {
+				await this.refreshBaseSystemPrompt();
+			} catch (refreshErr) {
+				logger.warn("Failed to refresh system prompt after session switch", {
+					targetSessionFile: sessionPath,
+					error: String(refreshErr),
+				});
+			}
+			// Hand the ledger over to the session that just took over, and only once the
+			// switch has committed: an earlier swap would be lost work if any step above
+			// rolled it back. The target's own advisor transcripts are the record of what
+			// it already spent, so a session with history resumes with its total instead
+			// of restarting at zero.
+			if (switchingToDifferentSession) {
+				const providersBySlug = new Map<string, Set<string>>();
+				const costs = await loadAdvisorTranscriptCosts(this.sessionFile, { providersBySlug });
+				this.#advisors.restoreCost(costs, providersBySlug);
+			}
+			this.#bash.finishSessionTransition(bashTransition, true);
+			// Keep the old reservations during rollback; the target is committed now,
+			// so the snapshotted old queues can no longer be restored.
+			this.#releaseTtsrReservations(previousSteeringMessages);
+			this.#releaseTtsrReservations(previousFollowUpMessages);
+			this.#releaseHeldQueuedMessages([...previousSteeringMessages, ...previousFollowUpMessages]);
+			if (previousSessionState.sessionId !== this.sessionManager.getSessionId()) {
+				this.#notifySessionChangeCallbacks();
+			}
+			generationSettled.resolve();
+			this.#sessionGenerationSettled = previousSessionGenerationSettled;
+			if (modelFallbackWarning) {
+				if (options?.onModelFallback) options.onModelFallback(modelFallbackWarning);
+				else this.emitNotice("warning", modelFallbackWarning);
+			}
+			if (switchingToDifferentSession) {
+				this.#recordActivation();
+				this.#releasePersistedBrowserTabs();
+			}
+			return true;
+		} catch (error) {
+			this.sessionManager.restoreState(previousSessionState);
+			this.#secrets.restore(previousObfuscator);
+			this.#restoreSamplingOverrides();
+			this.#freshProviderSessionId = previousFreshProviderSessionId;
+			this.#syncAgentSessionId(previousSessionState.sessionId, false);
+			this.#memory.rekeyForCurrentSessionId();
+			this.agent.setTools(previousTools);
+			this.#tools.restoreBaseSystemPrompt(previousBaseSystemPrompt, previousSystemPromptSources);
+			this.#memory.restorePromotionSnapshot(previousBaseSystemPromptBeforeMemoryPromotion);
+			this.agent.setSystemPrompt(previousSystemPrompt);
+			this.agent.replaceMessages(previousAgentMessages);
+			this.agent.replaceQueues(
+				this.#releaseHeldQueuedMessages(previousSteeringMessages),
+				this.#releaseHeldQueuedMessages(previousFollowUpMessages),
+			);
+			this.#irc.restorePending(previousIrcPending);
+			this.#sessionGeneration = previousSessionGeneration;
+			generationSettled.resolve();
+			this.#sessionGenerationSettled = previousSessionGenerationSettled;
+			this.#pendingNextTurnMessages = previousPendingNextTurnMessages;
+			this.#scheduledHiddenNextTurnGeneration = previousScheduledHiddenNextTurnGeneration;
+			this.#queuedMessageDrainBlocked = previousQueuedMessageDrainBlocked;
+			this.#usagePreflightReadyForNextModelCall = previousUsagePreflightReadyForNextModelCall;
+			this.#usagePreflightReadyModel = previousUsagePreflightReadyModel;
+			this.#inheritedProviderPromptCacheKey = previousInheritedProviderPromptCacheKey;
+			if (previousTaskSiblingCandidate !== undefined) {
+				this.sessionManager.setTaskSiblingCandidate(previousTaskSiblingCandidate);
+			}
+			this.#checkpointState = previousCheckpointState;
+			this.#pendingRewindReport = previousPendingRewindReport;
+			this.#lastCompletedRewind = previousLastCompletedRewind;
+			this.#rewoundToolResultIds = previousRewoundToolResultIds;
+			// The try block may have already reached #setModelWithProviderSessionReset
+			// for the target session's model, which emits `model_changed` for it.
+			// Restoring here bypasses that method (it also resets provider-session
+			// state we're already unwinding above), so if the rollback actually
+			// changes the model back, emit the corrective event ourselves —
+			// otherwise ACP/RPC/TUI keep advertising the never-committed target.
+			// Deferred until after restoreThinkingSnapshot below: #emit's listeners
+			// (ACP's #handleLifetimeEvent -> #pushConfigOptionUpdate) read
+			// session state synchronously before their first await, so emitting
+			// here — before the target session's thinking level is unwound —
+			// would push a { previousModel, target-session-thinking } config that
+			// was never a real session state.
+			let modelRolledBack = false;
+			if (previousModel) {
+				const rolledBackModel = this.model;
+				this.agent.setModel(previousModel);
+				modelRolledBack = !routedModelsAreEqual(rolledBackModel, previousModel);
+			}
+			this.#models.restoreThinkingSnapshot(previousThinkingLevel, previousAutoThinking, previousAutoResolvedLevel);
+			this.#models.restoreServiceTiers(previousServiceTierByFamily);
+			if (modelRolledBack) {
+				this.#emit({ type: "model_changed" });
+			}
+			this.#todo.syncFromBranch();
+			this.#scheduledPrompts.reload();
+			this.#syncBranchRegistries();
+			this.#advisors.resetAllRuntimes();
+			this.#advisors.reattachRecorderFeeds();
+			this.#reconnectToAgent();
+			try {
+				await this.#sessionSwitchReconciler?.("resume");
+			} catch (reconcileError) {
+				logger.warn("Failed to reconcile session mode after switch rollback", {
+					targetSessionFile: sessionPath,
+					error: String(reconcileError),
+				});
+			}
+			if (cwdChangeTarget && error !== SESSION_CWD_CHANGE_REJECTED && options?.onCwdChange) {
+				let rollbackFailure: string | undefined;
+				try {
+					if (!(await options.onCwdChange(previousSessionState.cwd, cwdChangeTarget))) {
+						rollbackFailure = "cwd rollback was rejected";
+					}
+				} catch (rollbackError) {
+					rollbackFailure = `cwd rollback failed: ${rollbackError instanceof Error ? rollbackError.message : String(rollbackError)}`;
+				}
+				if (rollbackFailure) {
+					this.beginDispose();
+					this.#bash.finishSessionTransition(bashTransition, false);
+					logger.warn("Failed to restore cwd after session switch", { cwd: previousSessionState.cwd });
+					const original = error instanceof Error ? error.message : String(error);
+					throw new Error(`${original} (${rollbackFailure}; the process may remain in ${cwdChangeTarget})`);
+				}
+			}
+			this.#bash.finishSessionTransition(bashTransition, false);
+			if (error === SESSION_CWD_CHANGE_REJECTED) return false;
+			throw error;
 		}
 	}
 
@@ -16331,166 +16293,107 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			if (requireIdleFor) this.#assertIdleForSnapshot(requireIdleFor);
 		}
 
-		const finishSessionSwitch = await this.#sessionBeforeSwitchReconciler?.();
+		await this.#bash.flushPending();
+		this.#flushExcludedRows();
+		// Flush pending writes before branching
+		await this.sessionManager.flush();
+		// Last refusal point. Nothing below is rolled back when the transition stops, so an
+		// idle-only snapshot refuses here, after the flush awaits but before any state of the
+		// old session (pending messages, async jobs, auto-learn capture) is discarded.
+		if (requireIdleFor) this.#assertIdleForSnapshot(requireIdleFor);
+
+		// Clear pending messages (bound to old session state)
+		this.#pendingNextTurnMessages = [];
+		this.#pendingExcludedRows = [];
+		this.#scheduledHiddenNextTurnGeneration = undefined;
+		this.#queuedMessageDrainBlocked = false;
+		this.#usagePreflightReadyForNextModelCall = false;
+
+		const bashTransition = this.#bash.beginSessionTransition();
+		this.#cancelOwnAsyncJobs();
+		this.#abortAutolearnCapture();
+		await this.#drainAutolearnCapture();
+
+		let sessionTransitioned = false;
+		let advisorRecordersDetached = false;
 		try {
-			await this.#bash.flushPending();
-			this.#flushExcludedRows();
-			// Flush pending writes before branching
-			await this.sessionManager.flush();
-			// Last refusal point. Nothing below is rolled back when the transition stops, so an
-			// idle-only snapshot refuses here, after the flush awaits but before any state of the
-			// old session (pending messages, async jobs, auto-learn capture) is discarded.
-			if (requireIdleFor) this.#assertIdleForSnapshot(requireIdleFor);
-
-			// Clear pending messages (bound to old session state)
-			this.#pendingNextTurnMessages = [];
-			this.#pendingExcludedRows = [];
-			this.#scheduledHiddenNextTurnGeneration = undefined;
-			this.#queuedMessageDrainBlocked = false;
-			this.#usagePreflightReadyForNextModelCall = false;
-
-			const bashTransition = this.#bash.beginSessionTransition();
-			this.#cancelOwnAsyncJobs();
-			this.#abortAutolearnCapture();
-			await this.#drainAutolearnCapture();
-
-			let sessionTransitioned = false;
-			let advisorRecordersDetached = false;
+			advisorRecordersDetached = true;
+			await this.#advisors.drainAndDetachRecorders();
 			try {
-				advisorRecordersDetached = true;
-				await this.#advisors.drainAndDetachRecorders();
-				try {
-					// A prompt admitted during the drain awaits above belongs to the history
-					// being replaced; the generation bump drops its pending setup.
-					this.#promptGeneration++;
-					if (!leafId) {
-						const title = this.sessionManager.getSessionName();
-						const titleSource = this.sessionManager.titleSource;
-						await this.sessionManager.newSession({
-							parentSession: previousSessionFile,
-							providerPromptCacheKey: SessionManager.getInheritedProviderPromptCacheKey(
-								this.sessionManager.getHeader() ?? undefined,
-							),
-						});
-						this.#restoreSamplingOverrides();
-						if (title) await this.sessionManager.setSessionName(title, titleSource);
-					} else {
-						const previousSessionId = this.sessionManager.getSessionId();
-						// Copied artifacts carry the subagent tree into the new session; without them it starts empty.
-						const subagentTree = options?.copyArtifacts ? this.getSubagentTreeSpend() : { cost: 0 };
-						this.sessionManager.createBranchedSession(leafId, {
-							copyArtifacts: options?.copyArtifacts,
-							subagentTree,
-						});
-						if (options?.copyArtifacts) this.#carrySubagentTree(previousSessionId);
-					}
-					await this.#secrets.load(this.sessionManager.getBranch());
-					this.#recordActivation();
-					this.#bash.markSessionTransition(bashTransition);
-					this.#advisors.clearCost();
-					sessionTransitioned = true;
-				} finally {
-					this.#bash.finishSessionTransition(bashTransition, sessionTransitioned);
-				}
-				this.#prunedTerminalFailure = undefined;
-				this.#clearSessionScopedToolState();
-				this.#rehydrateCheckpointRewindState();
-				this.#todo.syncFromBranch();
-				this.#scheduledPrompts.reload();
-				this.#syncBranchRegistries();
-				this.#freshProviderSessionId = undefined;
-				this.#adoptInheritedProviderPromptCacheKey();
-				this.#syncAgentSessionId();
-				this.#memory.rekeyForCurrentSessionId();
-				await this.#memory.resetContextForNewTranscript();
-
-				// Reload messages from entries (works for both file and in-memory mode)
-				const sessionContext = this.buildDisplaySessionContext();
-
-				// Emit session_branch event to hooks (after branch completes)
-				if (this.#extensionRunner) {
-					await this.#extensionRunner.emit({
-						type: "session_branch",
-						reason,
-						previousSessionFile,
+				// A prompt admitted during the drain awaits above belongs to the history
+				// being replaced; the generation bump drops its pending setup.
+				this.#promptGeneration++;
+				if (!leafId) {
+					const title = this.sessionManager.getSessionName();
+					const titleSource = this.sessionManager.titleSource;
+					await this.sessionManager.newSession({
+						parentSession: previousSessionFile,
+						providerPromptCacheKey: SessionManager.getInheritedProviderPromptCacheKey(
+							this.sessionManager.getHeader() ?? undefined,
+						),
 					});
+					this.#restoreSamplingOverrides();
+					if (title) await this.sessionManager.setSessionName(title, titleSource);
+				} else {
+					const previousSessionId = this.sessionManager.getSessionId();
+					// Copied artifacts carry the subagent tree into the new session; without them it starts empty.
+					const subagentTree = options?.copyArtifacts ? this.getSubagentTreeSpend() : { cost: 0 };
+					this.sessionManager.createBranchedSession(leafId, {
+						copyArtifacts: options?.copyArtifacts,
+						subagentTree,
+					});
+					if (options?.copyArtifacts) this.#carrySubagentTree(previousSessionId);
 				}
-
-				if (!skipConversationRestore) {
-					this.replaceMessagesFromSessionContext(sessionContext.messages);
-					this.#advisors.resetSessionState();
-					this.#closeCodexProviderSessionsForHistoryRewrite();
-				}
-
-				this.#advisors.reattachRecorderFeeds();
-				advisorRecordersDetached = false;
-				await this.#reconcileSessionAfterSwitch("fork");
-				return true;
+				await this.#secrets.load(this.sessionManager.getBranch());
+				this.#recordActivation();
+				this.#bash.markSessionTransition(bashTransition);
+				this.#advisors.clearCost();
+				sessionTransitioned = true;
 			} finally {
-				if (advisorRecordersDetached) {
-					if (sessionTransitioned) this.#advisors.resetSessionState();
-					else this.#advisors.reattachRecorderFeeds();
-				}
+				this.#bash.finishSessionTransition(bashTransition, sessionTransitioned);
 			}
-		} finally {
-			if (finishSessionSwitch) finishSessionSwitch();
-		}
-	}
+			this.#prunedTerminalFailure = undefined;
+			this.#clearSessionScopedToolState();
+			this.#rehydrateCheckpointRewindState();
+			this.#todo.syncFromBranch();
+			this.#scheduledPrompts.reload();
+			this.#syncBranchRegistries();
+			this.#freshProviderSessionId = undefined;
+			this.#adoptInheritedProviderPromptCacheKey();
+			this.#syncAgentSessionId();
+			this.#memory.rekeyForCurrentSessionId();
+			await this.#memory.resetContextForNewTranscript();
 
-	captureBtwBranchSnapshot(): DetachedBranchSnapshot {
-		if (this.#sessionSkills.applying)
-			throw new Error("Cannot capture /btw while session skills Apply is in progress");
-		this.getSessionSkillsState();
-		const snapshot = this.sessionManager.captureDetachedBranchSnapshot();
-		const liveMessage = this.isStreaming ? this.agent.state.streamMessage : undefined;
-		if (liveMessage?.role === "assistant") {
-			snapshot.transientMessages.push(sanitizeAssistantForReparentedHistory(structuredClone(liveMessage)));
-		}
-		return snapshot;
-	}
+			// Reload messages from entries (works for both file and in-memory mode)
+			const sessionContext = this.buildDisplaySessionContext();
 
-	btwMessagesFromSnapshot(snapshot: DetachedBranchSnapshot): AgentMessage[] {
-		return SessionSkills.fromSnapshot(
-			[
-				...this.sessionManager.buildDetachedBranchContext(snapshot).messages,
-				...structuredClone(snapshot.transientMessages),
-			],
-			snapshot.entries,
-			text => this.#obfuscateTextForProvider(text) ?? text,
-		);
-	}
-
-	async promoteBtwBranch(
-		snapshot: DetachedBranchSnapshot,
-		question: string,
-		assistantMessage: AssistantMessage,
-	): Promise<{ sessionId: string; sessionFile: string }> {
-		const result = this.sessionManager.createDetachedBranchedSession(
-			snapshot,
-			[
-				{ role: "user", content: [{ type: "text", text: question }], timestamp: Date.now() },
-				sanitizeAssistantForReparentedHistory(assistantMessage),
-			],
-			`BTW: ${question}`,
-		);
-		const oldArtifactDir = snapshot.sourceSessionFile.slice(0, -6);
-		const newArtifactDir = result.sessionFile.slice(0, -6);
-		try {
-			const oldDirStat = await fs.promises.stat(oldArtifactDir);
-			if (oldDirStat.isDirectory()) {
-				await fs.promises.cp(oldArtifactDir, newArtifactDir, { recursive: true });
-			}
-		} catch (err) {
-			if (!isEnoent(err)) {
-				logger.warn("Failed to copy artifacts during /btw promotion", {
-					oldArtifactDir,
-					newArtifactDir,
-					error: err instanceof Error ? err.message : String(err),
+			// Emit session_branch event to hooks (after branch completes)
+			if (this.#extensionRunner) {
+				await this.#extensionRunner.emit({
+					type: "session_branch",
+					reason,
+					previousSessionFile,
 				});
 			}
+
+			if (!skipConversationRestore) {
+				this.replaceMessagesFromSessionContext(sessionContext.messages);
+				this.#advisors.resetSessionState();
+				this.#closeCodexProviderSessionsForHistoryRewrite();
+			}
+
+			this.#advisors.reattachRecorderFeeds();
+			advisorRecordersDetached = false;
+			await this.#reconcileSessionAfterSwitch("fork");
+			return true;
+		} finally {
+			if (advisorRecordersDetached) {
+				if (sessionTransitioned) this.#advisors.resetSessionState();
+				else this.#advisors.reattachRecorderFeeds();
+			}
 		}
-		return result;
 	}
+
 	/** Promotes a completed /btw answer from the explicitly authorized session and leaf. */
 	async branchFromBtw(
 		question: string,

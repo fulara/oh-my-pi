@@ -3,7 +3,9 @@ import { Effort } from "@oh-my-pi/pi-ai";
 import type {
 	RpcAvailableCommandsUpdateFrame,
 	RpcAvailableSlashCommand,
-	RpcBtwUpdateFrame,
+	RpcBtwDeltaFrame,
+	RpcBtwHistoryRecord,
+	RpcBtwRecordFrame,
 	RpcChunkFrame,
 	RpcCommand,
 	RpcExtensionUIRequest,
@@ -29,7 +31,8 @@ type RpcContractFrame =
 	| RpcResponse
 	| RpcAvailableCommandsUpdateFrame
 	| RpcPromptResultFrame
-	| RpcBtwUpdateFrame
+	| RpcBtwRecordFrame
+	| RpcBtwDeltaFrame
 	| Extract<AgentSessionEvent, { type: "goal_updated" | "session_skills_updated" }>
 	| AgentEvent
 	| RpcExtensionUIRequest
@@ -77,6 +80,44 @@ const usage = {
 		total: 0.00114,
 	},
 };
+
+const btwRecordId = "btw-record-1";
+const btwInject = "Keep the lock around the retry.";
+const btwFirstTurn = {
+	id: btwRecordId,
+	leafId: "entry-leaf-1",
+	question: "Why is the agent changing this interface?",
+	answer: "The old shape cannot represent the new state.",
+	status: "complete",
+	createdAt: 1_767_225_600_000,
+	updatedAt: 1_767_225_605_000,
+} satisfies RpcBtwHistoryRecord;
+/** A follow-up running in an existing topic: the latest turn is the follow-up. */
+const btwRunningRecord = {
+	...btwFirstTurn,
+	followUps: [
+		{
+			question: "Should the retry keep the lock?",
+			answer: "",
+			status: "running",
+			createdAt: 1_767_225_610_000,
+			updatedAt: 1_767_225_610_000,
+		},
+	],
+} satisfies RpcBtwHistoryRecord;
+const btwCompletedRecord = {
+	...btwFirstTurn,
+	updatedAt: 1_767_225_615_000,
+	followUps: [
+		{
+			question: "Should the retry keep the lock?",
+			answer: `Yes, keep the lock.\n\n<inject>\n${btwInject}\n</inject>`,
+			status: "complete",
+			createdAt: 1_767_225_610_000,
+			updatedAt: 1_767_225_615_000,
+		},
+	],
+} satisfies RpcBtwHistoryRecord;
 
 const model = {
 	id: "claude-sonnet-4-5",
@@ -400,37 +441,30 @@ export const rpcContractFixtures = [
 		} satisfies Extract<RpcCommand, { type: "branch" }>,
 	},
 	{
-		name: "command-btw-start",
+		name: "command-btw",
 		category: "command",
 		frame: {
-			id: "cmd-btw-start-1",
-			type: "btw_start",
-			btwId: "btw-1",
-			question: "Why is the agent changing this interface?",
-		} satisfies Extract<RpcCommand, { type: "btw_start" }>,
+			id: "cmd-btw-1",
+			type: "btw",
+			question: "Should the retry keep the lock?",
+			recordId: btwRecordId,
+			inject: true,
+		} satisfies Extract<RpcCommand, { type: "btw" }>,
 	},
 	{
 		name: "command-btw-cancel",
 		category: "command",
-		frame: { id: "cmd-btw-cancel-1", type: "btw_cancel", btwId: "btw-1" } satisfies Extract<
+		frame: { id: "cmd-btw-cancel-1", type: "btw_cancel", recordId: btwRecordId } satisfies Extract<
 			RpcCommand,
 			{ type: "btw_cancel" }
 		>,
 	},
 	{
-		name: "command-btw-release",
+		name: "command-get-btw-history",
 		category: "command",
-		frame: { id: "cmd-btw-release-1", type: "btw_release", btwId: "btw-1" } satisfies Extract<
+		frame: { id: "cmd-btw-history-1", type: "get_btw_history" } satisfies Extract<
 			RpcCommand,
-			{ type: "btw_release" }
-		>,
-	},
-	{
-		name: "command-btw-promote",
-		category: "command",
-		frame: { id: "cmd-btw-promote-1", type: "btw_promote", btwId: "btw-1" } satisfies Extract<
-			RpcCommand,
-			{ type: "btw_promote" }
+			{ type: "get_btw_history" }
 		>,
 	},
 	{
@@ -934,15 +968,15 @@ export const rpcContractFixtures = [
 		} satisfies Extract<RpcResponse, { command: "branch"; success: true }>,
 	},
 	{
-		name: "response-btw-start",
+		name: "response-btw",
 		category: "response",
 		frame: {
-			id: "cmd-btw-start-1",
+			id: "cmd-btw-1",
 			type: "response",
-			command: "btw_start",
+			command: "btw",
 			success: true,
-			data: { btwId: "btw-1" },
-		} satisfies Extract<RpcResponse, { command: "btw_start"; success: true }>,
+			data: { record: btwRunningRecord },
+		} satisfies Extract<RpcResponse, { command: "btw"; success: true }>,
 	},
 	{
 		name: "response-btw-cancel",
@@ -952,84 +986,38 @@ export const rpcContractFixtures = [
 			type: "response",
 			command: "btw_cancel",
 			success: true,
-			data: { btwId: "btw-1" },
+			data: { cancelled: true },
 		} satisfies Extract<RpcResponse, { command: "btw_cancel"; success: true }>,
 	},
 	{
-		name: "response-btw-release",
+		name: "response-get-btw-history",
 		category: "response",
 		frame: {
-			id: "cmd-btw-release-1",
+			id: "cmd-btw-history-1",
 			type: "response",
-			command: "btw_release",
+			command: "get_btw_history",
 			success: true,
-			data: { btwId: "btw-1" },
-		} satisfies Extract<RpcResponse, { command: "btw_release"; success: true }>,
+			data: { records: [btwCompletedRecord] },
+		} satisfies Extract<RpcResponse, { command: "get_btw_history"; success: true }>,
 	},
 	{
-		name: "response-btw-promote",
-		category: "response",
-		frame: {
-			id: "cmd-btw-promote-1",
-			type: "response",
-			command: "btw_promote",
-			success: true,
-			data: {
-				btwId: "btw-1",
-				sessionId: "session-promoted-1",
-				sessionFile: "/tmp/omp/session-promoted-1.jsonl",
-			},
-		} satisfies Extract<RpcResponse, { command: "btw_promote"; success: true }>,
+		name: "event-btw-record",
+		category: "event",
+		frame: { type: "btw_record", record: btwRunningRecord } satisfies RpcBtwRecordFrame,
 	},
 	{
-		name: "event-btw-started",
+		name: "event-btw-record-inject",
 		category: "event",
 		frame: {
-			type: "btw_update",
-			btwId: "btw-1",
-			state: "started",
-			question: "Why is the agent changing this interface?",
-		} satisfies RpcBtwUpdateFrame,
+			type: "btw_record",
+			record: btwCompletedRecord,
+			inject: btwInject,
+		} satisfies RpcBtwRecordFrame,
 	},
 	{
-		name: "event-btw-streaming",
+		name: "event-btw-delta",
 		category: "event",
-		frame: {
-			type: "btw_update",
-			btwId: "btw-1",
-			state: "streaming",
-			delta: "Because the old shape cannot represent the new state.",
-		} satisfies RpcBtwUpdateFrame,
-	},
-	{
-		name: "event-btw-completed",
-		category: "event",
-		frame: {
-			type: "btw_update",
-			btwId: "btw-1",
-			state: "completed",
-			answer: "The new shape makes ownership explicit.",
-			canPromote: true,
-		} satisfies RpcBtwUpdateFrame,
-	},
-	{
-		name: "event-btw-cancelled",
-		category: "event",
-		frame: {
-			type: "btw_update",
-			btwId: "btw-1",
-			state: "cancelled",
-		} satisfies RpcBtwUpdateFrame,
-	},
-	{
-		name: "event-btw-error",
-		category: "event",
-		frame: {
-			type: "btw_update",
-			btwId: "btw-1",
-			state: "error",
-			error: "Provider request failed",
-		} satisfies RpcBtwUpdateFrame,
+		frame: { type: "btw_delta", recordId: btwRecordId, delta: "Yes, keep the lock" } satisfies RpcBtwDeltaFrame,
 	},
 	{
 		name: "response-set-active-tools",

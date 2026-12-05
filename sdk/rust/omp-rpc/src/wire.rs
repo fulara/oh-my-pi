@@ -4638,86 +4638,6 @@ pub struct ExtensionError {
 	pub error: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct BtwStartedEvent {
-	#[serde(rename = "btwId")]
-	pub btw_id: String,
-	pub question: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct BtwStreamingEvent {
-	#[serde(rename = "btwId")]
-	pub btw_id: String,
-	pub delta: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct BtwCompletedEvent {
-	#[serde(rename = "btwId")]
-	pub btw_id: String,
-	pub answer: String,
-	#[serde(rename = "canPromote")]
-	pub can_promote: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct BtwCancelledEvent {
-	#[serde(rename = "btwId")]
-	pub btw_id: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct BtwErrorEvent {
-	#[serde(rename = "btwId")]
-	pub btw_id: String,
-	pub error: String,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub enum BtwUpdateEvent {
-	Started(BtwStartedEvent),
-	Streaming(BtwStreamingEvent),
-	Completed(BtwCompletedEvent),
-	Cancelled(BtwCancelledEvent),
-	Error(BtwErrorEvent),
-}
-
-impl BtwUpdateEvent {
-	/// Decodes from JSON, dispatching on `state`.
-	pub fn from_value(value: Value) -> Result<Self, serde_json::Error> {
-		let decode: fn(Value) -> Result<Self, serde_json::Error> = match value.get("state").and_then(Value::as_str) {
-			Some("started") => |value| serde_json::from_value(value).map(Self::Started),
-			Some("streaming") => |value| serde_json::from_value(value).map(Self::Streaming),
-			Some("completed") => |value| serde_json::from_value(value).map(Self::Completed),
-			Some("cancelled") => |value| serde_json::from_value(value).map(Self::Cancelled),
-			Some("error") => |value| serde_json::from_value(value).map(Self::Error),
-			other => {
-				return Err(serde_json::Error::custom(format!("unknown BtwUpdateEvent state {other:?}")));
-			}
-		};
-		decode(value)
-	}
-}
-
-impl Serialize for BtwUpdateEvent {
-	fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-		match self {
-			Self::Started(member) => serialize_tagged(member, &[("type", "btw_update"), ("state", "started")], serializer),
-			Self::Streaming(member) => serialize_tagged(member, &[("type", "btw_update"), ("state", "streaming")], serializer),
-			Self::Completed(member) => serialize_tagged(member, &[("type", "btw_update"), ("state", "completed")], serializer),
-			Self::Cancelled(member) => serialize_tagged(member, &[("type", "btw_update"), ("state", "cancelled")], serializer),
-			Self::Error(member) => serialize_tagged(member, &[("type", "btw_update"), ("state", "error")], serializer),
-		}
-	}
-}
-
-impl<'de> Deserialize<'de> for BtwUpdateEvent {
-	fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-		Self::from_value(Value::deserialize(deserializer)?).map_err(D::Error::custom)
-	}
-}
-
 /// Slash-command catalog, pushed at startup and whenever command metadata changes.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AvailableCommandsUpdateEvent {
@@ -5663,7 +5583,6 @@ pub enum RpcNotification {
 	BtwDelta(BtwDeltaEvent),
 	/// Full side-question record on every lifecycle change (started, complete, cancelled, error); the last one per id wins.
 	BtwRecord(BtwRecordEvent),
-	BtwUpdateEvent(BtwUpdateEvent),
 	/// Output of a builtin slash command.
 	CommandOutput(CommandOutputEvent),
 	/// A builtin slash command changed the session title.
@@ -5702,7 +5621,6 @@ impl RpcNotification {
 			Some("dictation_end") => |value| serde_json::from_value(value).map(Self::DictationEnd),
 			Some("btw_delta") => |value| serde_json::from_value(value).map(Self::BtwDelta),
 			Some("btw_record") => |value| serde_json::from_value(value).map(Self::BtwRecord),
-			Some("btw_update") => |value| serde_json::from_value(value).map(Self::BtwUpdateEvent),
 			Some("command_output") => |value| serde_json::from_value(value).map(Self::CommandOutput),
 			Some("session_info_update") => |value| serde_json::from_value(value).map(Self::SessionInfoUpdate),
 			Some("config_update") => |value| serde_json::from_value(value).map(Self::ConfigUpdate),
@@ -5736,7 +5654,6 @@ impl Serialize for RpcNotification {
 			Self::DictationEnd(member) => serialize_tagged(member, &[("type", "dictation_end")], serializer),
 			Self::BtwDelta(member) => serialize_tagged(member, &[("type", "btw_delta")], serializer),
 			Self::BtwRecord(member) => serialize_tagged(member, &[("type", "btw_record")], serializer),
-			Self::BtwUpdateEvent(member) => member.serialize(serializer),
 			Self::CommandOutput(member) => serialize_tagged(member, &[("type", "command_output")], serializer),
 			Self::SessionInfoUpdate(member) => serialize_tagged(member, &[("type", "session_info_update")], serializer),
 			Self::ConfigUpdate(member) => serialize_tagged(member, &[("type", "config_update")], serializer),
@@ -5773,7 +5690,7 @@ impl RpcServerFrame {
 		let decode: fn(Value) -> Result<Self, serde_json::Error> = match value.get("type").and_then(Value::as_str) {
 			Some("response") => |value| serde_json::from_value(value).map(Self::Response),
 			Some("host_tool_call" | "host_tool_cancel" | "host_uri_request" | "host_uri_cancel") => |value| serde_json::from_value(value).map(Self::RpcHostRequest),
-			Some("ready" | "prompt_result" | "session_settled" | "extension_error" | "extension_ui_request" | "available_commands_update" | "subagent_lifecycle" | "subagent_progress" | "subagent_event" | "live_phase" | "live_levels" | "live_transcript" | "live_end" | "dictation_state" | "dictation_transcript" | "dictation_end" | "btw_delta" | "btw_record" | "btw_update" | "command_output" | "session_info_update" | "config_update" | "rpc_frame_error" | "host_job_cancel" | "agent_start" | "agent_end" | "turn_start" | "turn_end" | "message_start" | "message_update" | "message_end" | "tool_execution_start" | "tool_execution_update" | "tool_stream_update" | "tool_execution_end" | "auto_compaction_start" | "auto_compaction_end" | "manual_compaction_start" | "manual_compaction_end" | "auto_retry_start" | "auto_retry_end" | "cache_warming_start" | "cache_warming_end" | "retry_fallback_applied" | "retry_fallback_succeeded" | "model_changed" | "session_skills_updated" | "config_warnings_changed" | "advisor_cost_changed" | "advisor_yielded" | "ttsr_triggered" | "todo_reminder" | "todo_auto_clear" | "irc_message" | "notice" | "thinking_level_changed" | "goal_updated" | "queue_update") => |value| serde_json::from_value(value).map(Self::RpcNotification),
+			Some("ready" | "prompt_result" | "session_settled" | "extension_error" | "extension_ui_request" | "available_commands_update" | "subagent_lifecycle" | "subagent_progress" | "subagent_event" | "live_phase" | "live_levels" | "live_transcript" | "live_end" | "dictation_state" | "dictation_transcript" | "dictation_end" | "btw_delta" | "btw_record" | "command_output" | "session_info_update" | "config_update" | "rpc_frame_error" | "host_job_cancel" | "agent_start" | "agent_end" | "turn_start" | "turn_end" | "message_start" | "message_update" | "message_end" | "tool_execution_start" | "tool_execution_update" | "tool_stream_update" | "tool_execution_end" | "auto_compaction_start" | "auto_compaction_end" | "manual_compaction_start" | "manual_compaction_end" | "auto_retry_start" | "auto_retry_end" | "cache_warming_start" | "cache_warming_end" | "retry_fallback_applied" | "retry_fallback_succeeded" | "model_changed" | "session_skills_updated" | "config_warnings_changed" | "advisor_cost_changed" | "advisor_yielded" | "ttsr_triggered" | "todo_reminder" | "todo_auto_clear" | "irc_message" | "notice" | "thinking_level_changed" | "goal_updated" | "queue_update") => |value| serde_json::from_value(value).map(Self::RpcNotification),
 			_ => |value| Ok(Self::Unknown(value)),
 		};
 		decode(value)
@@ -5889,67 +5806,6 @@ pub struct OpenSessionParams {
 	pub provider: Option<String>,
 	#[serde(rename = "modelId", default, skip_serializing_if = "Option::is_none")]
 	pub model_id: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct BtwStartParams {
-	#[serde(rename = "btwId")]
-	pub btw_id: String,
-	pub question: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct BtwStartResult {
-	#[serde(rename = "btwId")]
-	pub btw_id: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct BtwCancelParams {
-	/// Isolated answer selector; mutually exclusive with recordId.
-	#[serde(rename = "btwId", default, skip_serializing_if = "Option::is_none")]
-	pub btw_id: Option<String>,
-	/// Persisted side-question selector; omitted to cancel the running side question.
-	#[serde(rename = "recordId", default, skip_serializing_if = "Option::is_none")]
-	pub record_id: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct BtwCancelResult {
-	/// Returned when the request selected an isolated answer by btwId.
-	#[serde(rename = "btwId", default, skip_serializing_if = "Option::is_none")]
-	pub btw_id: Option<String>,
-	/// Returned for persisted side-question cancellation, with or without recordId.
-	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub cancelled: Option<bool>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct BtwReleaseParams {
-	#[serde(rename = "btwId")]
-	pub btw_id: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct BtwReleaseResult {
-	#[serde(rename = "btwId")]
-	pub btw_id: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct BtwPromoteParams {
-	#[serde(rename = "btwId")]
-	pub btw_id: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct BtwPromoteResult {
-	#[serde(rename = "btwId")]
-	pub btw_id: String,
-	#[serde(rename = "sessionId")]
-	pub session_id: String,
-	#[serde(rename = "sessionFile")]
-	pub session_file: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -6471,6 +6327,17 @@ pub struct BtwParams {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BtwResult {
 	pub record: BtwHistoryRecord,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BtwCancelParams {
+	#[serde(rename = "recordId", default, skip_serializing_if = "Option::is_none")]
+	pub record_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BtwCancelResult {
+	pub cancelled: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -7222,79 +7089,6 @@ impl Command for OpenSessionCommand {
 
 	fn decode(data: Option<Value>) -> Result<Self::Output, serde_json::Error> {
 		serde_json::from_value::<OpenSessionResult>(data.unwrap_or_else(|| Value::Object(Map::new())))
-	}
-}
-
-/// Start an isolated BTW answer.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct BtwStartCommand {
-	#[serde(rename = "btwId")]
-	pub btw_id: String,
-	pub question: String,
-}
-
-impl Command for BtwStartCommand {
-	const NAME: &'static str = "btw_start";
-	const TIMEOUT_MS: Option<u64> = None;
-	type Output = BtwStartResult;
-
-	fn decode(data: Option<Value>) -> Result<Self::Output, serde_json::Error> {
-		serde_json::from_value::<BtwStartResult>(data.unwrap_or_else(|| Value::Object(Map::new())))
-	}
-}
-
-/// Cancel an isolated BTW answer by btwId, or the running side question (only recordId when given).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
-pub struct BtwCancelCommand {
-	/// Isolated answer selector; mutually exclusive with recordId.
-	#[serde(rename = "btwId", default, skip_serializing_if = "Option::is_none")]
-	pub btw_id: Option<String>,
-	/// Persisted side-question selector; omitted to cancel the running side question.
-	#[serde(rename = "recordId", default, skip_serializing_if = "Option::is_none")]
-	pub record_id: Option<String>,
-}
-
-impl Command for BtwCancelCommand {
-	const NAME: &'static str = "btw_cancel";
-	const TIMEOUT_MS: Option<u64> = None;
-	type Output = BtwCancelResult;
-
-	fn decode(data: Option<Value>) -> Result<Self::Output, serde_json::Error> {
-		serde_json::from_value::<BtwCancelResult>(data.unwrap_or_else(|| Value::Object(Map::new())))
-	}
-}
-
-/// Release an isolated BTW answer.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct BtwReleaseCommand {
-	#[serde(rename = "btwId")]
-	pub btw_id: String,
-}
-
-impl Command for BtwReleaseCommand {
-	const NAME: &'static str = "btw_release";
-	const TIMEOUT_MS: Option<u64> = None;
-	type Output = BtwReleaseResult;
-
-	fn decode(data: Option<Value>) -> Result<Self::Output, serde_json::Error> {
-		serde_json::from_value::<BtwReleaseResult>(data.unwrap_or_else(|| Value::Object(Map::new())))
-	}
-}
-
-/// Promote a BTW answer to a persisted session.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct BtwPromoteCommand {
-	#[serde(rename = "btwId")]
-	pub btw_id: String,
-}
-
-impl Command for BtwPromoteCommand {
-	const NAME: &'static str = "btw_promote";
-	const TIMEOUT_MS: Option<u64> = None;
-	type Output = BtwPromoteResult;
-
-	fn decode(data: Option<Value>) -> Result<Self::Output, serde_json::Error> {
-		serde_json::from_value::<BtwPromoteResult>(data.unwrap_or_else(|| Value::Object(Map::new())))
 	}
 }
 
@@ -8492,6 +8286,23 @@ impl Command for BtwCommand {
 
 	fn decode(data: Option<Value>) -> Result<Self::Output, serde_json::Error> {
 		serde_json::from_value::<BtwResult>(data.unwrap_or_else(|| Value::Object(Map::new()))).map(|result| result.record)
+	}
+}
+
+/// Cancel the running side question (only topic `recordId` when given); false when none matches.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct BtwCancelCommand {
+	#[serde(rename = "recordId", default, skip_serializing_if = "Option::is_none")]
+	pub record_id: Option<String>,
+}
+
+impl Command for BtwCancelCommand {
+	const NAME: &'static str = "btw_cancel";
+	const TIMEOUT_MS: Option<u64> = None;
+	type Output = bool;
+
+	fn decode(data: Option<Value>) -> Result<Self::Output, serde_json::Error> {
+		serde_json::from_value::<BtwCancelResult>(data.unwrap_or_else(|| Value::Object(Map::new()))).map(|result| result.cancelled)
 	}
 }
 

@@ -6,7 +6,6 @@ import { Agent, type AgentTool } from "@oh-my-pi/pi-agent-core";
 import { createMockModel } from "@oh-my-pi/pi-ai/providers/mock";
 import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
 import { RpcGoalController } from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-goal";
-import { createFuraRpcRuntime } from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-mode";
 import { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
 import { convertToLlm } from "@oh-my-pi/pi-coding-agent/session/messages";
 import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
@@ -89,9 +88,7 @@ describe("RPC legacy mode journals", () => {
 			await session.dispose();
 			const journal = await fs.readFile(sessionFile!, "utf8");
 			const resumedSession = await createSession(root, sessionFile!);
-			const runtime = createFuraRpcRuntime(resumedSession);
 			try {
-				await runtime.reconcileSession();
 				expect(resumedSession.getPlanModeState()).toBeUndefined();
 				expect(resumedSession.getGoalModeState()).toBeUndefined();
 				// Upstream keeps `report_issue` active in every session; compare the journal's tools.
@@ -108,7 +105,6 @@ describe("RPC legacy mode journals", () => {
 				const nativeGoal = new RpcGoalController(resumedSession);
 				await nativeGoal.reconcile();
 				await nativeGoal.settled();
-				await runtime.reconcileSession();
 				if (mode.startsWith("goal")) {
 					expect(resumedSession.getGoalModeState()).toMatchObject({
 						enabled: false,
@@ -121,7 +117,6 @@ describe("RPC legacy mode journals", () => {
 					expect(await fs.readFile(sessionFile!, "utf8")).toBe(journal);
 				}
 			} finally {
-				await runtime.dispose();
 				await resumedSession.dispose();
 			}
 		});

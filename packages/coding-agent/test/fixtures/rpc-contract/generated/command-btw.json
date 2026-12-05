@@ -1,0 +1,7 @@
+{
+  "id": "cmd-btw-1",
+  "type": "btw",
+  "question": "Should the retry keep the lock?",
+  "recordId": "btw-record-1",
+  "inject": true
+}

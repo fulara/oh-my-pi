@@ -4,6 +4,6 @@
   "command": "btw_cancel",
   "success": true,
   "data": {
-    "btwId": "btw-1"
+    "cancelled": true
   }
 }

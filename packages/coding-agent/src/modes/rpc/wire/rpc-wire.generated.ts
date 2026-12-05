@@ -1315,43 +1315,6 @@ export interface ExtensionError {
 	error: string;
 }
 
-export interface BtwStartedEvent {
-	type: "btw_update";
-	btwId: string;
-	state: "started";
-	question: string;
-}
-
-export interface BtwStreamingEvent {
-	type: "btw_update";
-	btwId: string;
-	state: "streaming";
-	delta: string;
-}
-
-export interface BtwCompletedEvent {
-	type: "btw_update";
-	btwId: string;
-	state: "completed";
-	answer: string;
-	canPromote: boolean;
-}
-
-export interface BtwCancelledEvent {
-	type: "btw_update";
-	btwId: string;
-	state: "cancelled";
-}
-
-export interface BtwErrorEvent {
-	type: "btw_update";
-	btwId: string;
-	state: "error";
-	error: string;
-}
-
-export type BtwUpdateEvent = BtwStartedEvent | BtwStreamingEvent | BtwCompletedEvent | BtwCancelledEvent | BtwErrorEvent;
-
 /** Slash-command catalog, pushed at startup and whenever command metadata changes. */
 export interface AvailableCommandsUpdateEvent {
 	type: "available_commands_update";
@@ -1827,7 +1790,7 @@ export interface HostUriSchemeDefinition {
 }
 
 /** Unsolicited outbound frame (everything except responses and host tool/URI requests), discriminated by `type`. */
-export type RpcNotification = ReadyEvent | PromptResultEvent | SessionSettledEvent | ExtensionError | ExtensionUiRequest | AvailableCommandsUpdateEvent | SubagentLifecycleEvent | SubagentProgressEvent | SubagentEvent | LivePhaseEvent | LiveLevelsEvent | LiveTranscriptEvent | LiveEndEvent | DictationStateEvent | DictationTranscriptEvent | DictationEndEvent | BtwDeltaEvent | BtwRecordEvent | BtwUpdateEvent | CommandOutputEvent | SessionInfoUpdateEvent | ConfigUpdateEvent | RpcFrameErrorEvent | HostJobCancelEvent | RpcAgentEvent;
+export type RpcNotification = ReadyEvent | PromptResultEvent | SessionSettledEvent | ExtensionError | ExtensionUiRequest | AvailableCommandsUpdateEvent | SubagentLifecycleEvent | SubagentProgressEvent | SubagentEvent | LivePhaseEvent | LiveLevelsEvent | LiveTranscriptEvent | LiveEndEvent | DictationStateEvent | DictationTranscriptEvent | DictationEndEvent | BtwDeltaEvent | BtwRecordEvent | CommandOutputEvent | SessionInfoUpdateEvent | ConfigUpdateEvent | RpcFrameErrorEvent | HostJobCancelEvent | RpcAgentEvent;
 
 /** Any frame the server writes to stdout (after reassembling `rpc_chunk` sequences), discriminated by `type`. */
 export type RpcServerFrame = RpcResponse | RpcHostRequest | RpcNotification;
@@ -1895,47 +1858,6 @@ export interface OpenSessionParams {
 	sessionId?: string;
 	provider?: string;
 	modelId?: string;
-}
-
-export interface BtwStartParams {
-	btwId: string;
-	question: string;
-}
-
-export interface BtwStartResult {
-	btwId: string;
-}
-
-export interface BtwCancelParams {
-	/** Isolated answer selector; mutually exclusive with recordId. */
-	btwId?: string;
-	/** Persisted side-question selector; omitted to cancel the running side question. */
-	recordId?: string;
-}
-
-export interface BtwCancelResult {
-	/** Returned when the request selected an isolated answer by btwId. */
-	btwId?: string;
-	/** Returned for persisted side-question cancellation, with or without recordId. */
-	cancelled?: boolean;
-}
-
-export interface BtwReleaseParams {
-	btwId: string;
-}
-
-export interface BtwReleaseResult {
-	btwId: string;
-}
-
-export interface BtwPromoteParams {
-	btwId: string;
-}
-
-export interface BtwPromoteResult {
-	btwId: string;
-	sessionId: string;
-	sessionFile: string;
 }
 
 export interface GetActivityParams {
@@ -2309,6 +2231,14 @@ export interface BtwResult {
 	record: BtwHistoryRecord;
 }
 
+export interface BtwCancelParams {
+	recordId?: string;
+}
+
+export interface BtwCancelResult {
+	cancelled: boolean;
+}
+
 export interface GetBtwHistoryResult {
 	records: BtwHistoryRecord[];
 }
@@ -2329,10 +2259,6 @@ export interface RpcWireCommands {
 	new_session: { params: NewSessionParams; result: CancellationResult };
 	clear_context: { params: undefined; result: ClearContextResult };
 	open_session: { params: OpenSessionParams; result: OpenSessionResult };
-	btw_start: { params: BtwStartParams; result: BtwStartResult };
-	btw_cancel: { params: BtwCancelParams; result: BtwCancelResult };
-	btw_release: { params: BtwReleaseParams; result: BtwReleaseResult };
-	btw_promote: { params: BtwPromoteParams; result: BtwPromoteResult };
 	get_activity: { params: GetActivityParams; result: SessionActivitySnapshot };
 	get_activity_detail: { params: GetActivityDetailParams; result: SessionActivityDetail };
 	get_session_recap: { params: GetSessionRecapParams; result: SessionRecapSnapshot };
@@ -2402,5 +2328,6 @@ export interface RpcWireCommands {
 	predict_word: { params: PredictWordParams; result: PredictWordResult };
 	predict_word_feedback: { params: PredictWordFeedbackParams; result: undefined };
 	btw: { params: BtwParams; result: BtwResult };
+	btw_cancel: { params: BtwCancelParams; result: BtwCancelResult };
 	get_btw_history: { params: undefined; result: GetBtwHistoryResult };
 }

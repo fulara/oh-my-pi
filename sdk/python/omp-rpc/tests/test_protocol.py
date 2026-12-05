@@ -5,8 +5,6 @@ import unittest
 from omp_rpc import (
     AgentEndEvent,
     AskOption,
-    BtwCompletedEvent,
-    BtwErrorEvent,
     AutoCompactionEndEvent,
     AutoCompactionStartEvent,
     CacheWarmingEndEvent,
@@ -48,24 +46,6 @@ GOAL = {
 
 
 class ProtocolParsingTests(unittest.TestCase):
-    def test_btw_notifications_dispatch_by_state_and_reject_incomplete_completion(self) -> None:
-        completed = parse_notification({
-            "type": "btw_update", "btwId": "side-1", "state": "completed",
-            "answer": "Side answer", "canPromote": True,
-        })
-        self.assertIsInstance(completed, BtwCompletedEvent)
-        self.assertEqual((completed.btw_id, completed.answer, completed.can_promote),
-                         ("side-1", "Side answer", True))
-        failed = parse_notification({
-            "type": "btw_update", "btwId": "side-1", "state": "error", "error": "cancelled upstream",
-        })
-        self.assertIsInstance(failed, BtwErrorEvent)
-        self.assertEqual(failed.error, "cancelled upstream")
-        with self.assertRaises(ValueError):
-            parse_notification({
-                "type": "btw_update", "btwId": "side-1", "state": "completed", "canPromote": True,
-            })
-
     def test_parse_session_state_goal(self) -> None:
         base = {"sessionId": "s", "goal": None}
         self.assertIsNone(parse_session_state(base).goal)

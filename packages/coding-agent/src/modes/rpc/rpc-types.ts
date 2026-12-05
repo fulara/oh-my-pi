@@ -82,11 +82,6 @@ export type RpcCommand =
 			provider?: string;
 			modelId?: string;
 	  }
-	| { id?: string; type: "btw_start"; btwId: string; question: string }
-	/** `btwId` targets the Fura side channel; otherwise `recordId` targets upstream BTW. */
-	| { id?: string; type: "btw_cancel"; btwId?: string; recordId?: string }
-	| { id?: string; type: "btw_release"; btwId: string }
-	| { id?: string; type: "btw_promote"; btwId: string }
 
 	// State
 	| { id?: string; type: "get_state" }
@@ -226,6 +221,7 @@ export type RpcCommand =
 
 	// Side questions (/btw); answers stream as `btw_delta` / `btw_record` frames
 	| { id?: string; type: "btw"; question: string; recordId?: string; inject?: boolean }
+	| { id?: string; type: "btw_cancel"; recordId?: string }
 	| { id?: string; type: "get_btw_history" };
 
 // ============================================================================
@@ -493,13 +489,6 @@ export interface RpcAbortAndRestoreQueueResult {
 	truncated?: true;
 }
 
-export type RpcBtwUpdateFrame =
-	| { type: "btw_update"; btwId: string; state: "started"; question: string }
-	| { type: "btw_update"; btwId: string; state: "streaming"; delta: string }
-	| { type: "btw_update"; btwId: string; state: "completed"; answer: string; canPromote: boolean }
-	| { type: "btw_update"; btwId: string; state: "cancelled" }
-	| { type: "btw_update"; btwId: string; state: "error"; error: string };
-
 export interface RpcReadyFrame {
 	type: "ready";
 	protocolVersion: 1;
@@ -593,16 +582,6 @@ export type RpcResponse =
 	| { id?: string; type: "response"; command: "new_session"; success: true; data: { cancelled: boolean } }
 	| { id?: string; type: "response"; command: "clear_context"; success: true; data: { droppedCount: number } }
 	| { id?: string; type: "response"; command: "open_session"; success: true; data: RpcOpenSessionResult }
-	| { id?: string; type: "response"; command: "btw_start"; success: true; data: { btwId: string } }
-	| { id?: string; type: "response"; command: "btw_cancel"; success: true; data: { btwId: string } }
-	| { id?: string; type: "response"; command: "btw_release"; success: true; data: { btwId: string } }
-	| {
-			id?: string;
-			type: "response";
-			command: "btw_promote";
-			success: true;
-			data: { btwId: string; sessionId: string; sessionFile: string };
-	  }
 
 	// State
 	| { id?: string; type: "response"; command: "get_state"; success: true; data: RpcSessionState }

@@ -11,9 +11,6 @@ the patch is dropped or upstream supersedes it.
 
 - Fura RPC extensions, also in the generated wire schema, the Python/Rust/Go clients and the
   contract fixtures (`scripts/generate-rpc-contract-fixtures.ts`):
-  - isolated `/btw` side channel (`btw_start`, `btw_release`, `btw_promote`, `btw_update`; `btw_cancel`
-    selects Fura's channel by `btwId` and upstream's persisted topic by `recordId`), including the
-    visible in-flight assistant response in a promoted branch;
   - session-scoped skills (`get_session_skills`, `set_session_skills`, `session_skills_updated`);
   - session activity and persisted idle recaps (`get_activity`, `get_activity_detail`,
     `get_session_recap`; `--no-recap` suppresses generation for an `rpc-ui` host);
@@ -22,8 +19,6 @@ the patch is dropped or upstream supersedes it.
   - optional `clientMessageId` on `prompt`/`steer`/`follow_up`, kept through queues, skill expansion
     and persisted history;
   - `get_state.cwd`: the directory the session actually runs in.
-- Session switches let the host quiesce first and run a cleanup after the transition succeeds or
-  fails (`setSessionBeforeSwitchReconciler`), so a `/btw` run never crosses a session change.
 - Resuming through a symlink alias of the current project is not treated as a cross-project cwd
   change.
 - The `grep` tool description states that no matches is a successful result.

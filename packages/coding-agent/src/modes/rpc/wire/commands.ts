@@ -111,36 +111,6 @@ export const rpcCommands: readonly RpcCommandSpec[] = [
 		result: "OpenSessionResult",
 	},
 	{
-		name: "btw_start",
-		doc: "Start an isolated BTW answer.",
-		params: { btwId: "string", question: "string" },
-		result: { btwId: "string" },
-	},
-	{
-		name: "btw_cancel",
-		doc: "Cancel an isolated BTW answer by btwId, or the running side question (only recordId when given).",
-		params: {
-			"btwId?": doc("string", "Isolated answer selector; mutually exclusive with recordId."),
-			"recordId?": doc("string", "Persisted side-question selector; omitted to cancel the running side question."),
-		},
-		result: {
-			"btwId?": doc("string", "Returned when the request selected an isolated answer by btwId."),
-			"cancelled?": doc("boolean", "Returned for persisted side-question cancellation, with or without recordId."),
-		},
-	},
-	{
-		name: "btw_release",
-		doc: "Release an isolated BTW answer.",
-		params: { btwId: "string" },
-		result: { btwId: "string" },
-	},
-	{
-		name: "btw_promote",
-		doc: "Promote a BTW answer to a persisted session.",
-		params: { btwId: "string" },
-		result: { btwId: "string", sessionId: "string", sessionFile: "string" },
-	},
-	{
 		name: "get_activity",
 		doc: "Read authoritative session activity.",
 		params: { sessionId: "string" },
@@ -538,6 +508,13 @@ export const rpcCommands: readonly RpcCommandSpec[] = [
 		},
 		result: { record: "BtwHistoryRecord" },
 		unwrap: "record",
+	},
+	{
+		name: "btw_cancel",
+		doc: "Cancel the running side question (only topic `recordId` when given); false when none matches.",
+		params: { "recordId?": "string" },
+		result: { cancelled: "boolean" },
+		unwrap: "cancelled",
 	},
 	{
 		name: "get_btw_history",

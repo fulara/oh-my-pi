@@ -228,8 +228,8 @@ During work, `active` describes the already captured request and `selected` desc
 the next preparation; when idle, `active` is the confirmed next-request snapshot.
 Compaction/reopen retain the active-branch selection; fork and rewind use the
 selection at their branch point. `resetSessionContext` clears conversation context
-but retains selected guidance; `newSession` starts empty. BTW uses its
-captured selection independently; promotion inherits that captured branch metadata.
+but retains selected guidance; `newSession` starts empty. Side questions (`btw`)
+never receive selected guidance.
 Guidance does not enforce model compliance, and referenced resources are not pinned.
 
 ### Model

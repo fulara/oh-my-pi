@@ -332,16 +332,6 @@ export class SessionSkills {
 	get activeRevision(): string {
 		return this.#activeRevision;
 	}
-	static fromSnapshot(
-		messages: AgentMessage[],
-		entries: readonly SessionEntry[],
-		obfuscate: (text: string) => string,
-	): AgentMessage[] {
-		const latest = entries.findLast(
-			entry => entry.type === "custom" && entry.customType === SESSION_SKILLS_CUSTOM_TYPE,
-		);
-		return inject(messages, restore(latest, obfuscate));
-	}
 
 	#validate(identity: SessionSkillsIdentity, revision?: string): SessionSkillsState {
 		const state = this.state();

@@ -56,18 +56,6 @@ export const frameDefs = {
 		"The session went quiet: the last run yielded and no background work can wake it.",
 	),
 	ExtensionError: { type: "'extension_error'", extensionPath: "string", event: "string", error: "string" },
-	BtwStartedEvent: { type: "'btw_update'", btwId: "string", state: "'started'", question: "string" },
-	BtwStreamingEvent: { type: "'btw_update'", btwId: "string", state: "'streaming'", delta: "string" },
-	BtwCompletedEvent: {
-		type: "'btw_update'",
-		btwId: "string",
-		state: "'completed'",
-		answer: "string",
-		canPromote: "boolean",
-	},
-	BtwCancelledEvent: { type: "'btw_update'", btwId: "string", state: "'cancelled'" },
-	BtwErrorEvent: { type: "'btw_update'", btwId: "string", state: "'error'", error: "string" },
-	BtwUpdateEvent: "BtwStartedEvent | BtwStreamingEvent | BtwCompletedEvent | BtwCancelledEvent | BtwErrorEvent",
 	AvailableCommandsUpdateEvent: doc(
 		{ type: "'available_commands_update'", commands: "AvailableSlashCommand[]" },
 		"Slash-command catalog, pushed at startup and whenever command metadata changes.",

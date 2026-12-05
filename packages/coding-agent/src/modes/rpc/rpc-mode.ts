@@ -18,8 +18,7 @@ import type { ImageContent, Model } from "@oh-my-pi/pi-ai";
 import { getOAuthProviders, isLoginListed } from "@oh-my-pi/pi-ai/oauth";
 import { toolWireSchema } from "@oh-my-pi/pi-ai/utils/schema";
 import { routedModelsAreEqual } from "@oh-my-pi/pi-catalog/models";
-import type { AssistantMessage } from "@oh-my-pi/pi-ai";
-import { $env, isRecord, logger, Snowflake, toError, withTimeout } from "@oh-my-pi/pi-utils";
+import { $env, isRecord, logger, Snowflake, toError } from "@oh-my-pi/pi-utils";
 import { clearPluginRootsAndCaches, resolveActiveProjectRegistryPath } from "../../discovery/helpers";
 import {
 	type ExtensionAskDialogQuestion,
@@ -76,7 +75,6 @@ import {
 import { probeSessionLeases } from "../../session/session-storage";
 import { USER_INTERRUPT_LABEL } from "../../session/messages";
 import { createSkillPromptMessage } from "../skill-command";
-import type { DetachedBranchSnapshot } from "../../session/session-manager";
 import { enableRpcSessionRecaps, readRpcSessionRecap } from "../../session/session-recap";
 import { executeAcpBuiltinSlashCommand } from "../../slash-commands/acp-builtins";
 import { buildAvailableSlashCommands } from "../../slash-commands/available-commands";
@@ -623,9 +621,6 @@ export class RpcUserInputGate {
 export class RpcInputDispatcher {
 	#tail: Promise<void> = Promise.resolve();
 	#tasks = new Set<Promise<void>>();
-	// Only accepted starts occupy this map; unknown control IDs never leave tombstones.
-	#pendingBtw = new Map<Extract<RpcCommand, { type: "btw_start" }>, boolean>();
-	#btwClosed = false;
 	readonly #deps: RpcInputFrameDeps;
 	readonly #afterSerialCommand: (() => Promise<void>) | undefined;
 	readonly #acceptInput: ((command: RpcCommand) => void) | undefined;
@@ -649,37 +644,16 @@ export class RpcInputDispatcher {
 			// Bash and predict_word retain their immediate side channel. Prompts,
 			// steers, follow-ups, steer_subagent and handoff start through the serial tail,
 			// but dispatchRpcInputFrame doesn't await their responses.
-			if (BACKGROUND_COMMANDS.has(command.type) && !(command.type === "btw_cancel" && "btwId" in command)) {
-				dispatchRpcInputFrame(command, this.#deps);
-				return;
-			}
-			// Reject ambiguous selectors before they can cancel an admitted start.
-			if (
-				command.type === "btw_cancel" &&
-				"btwId" in command &&
-				(typeof command.btwId !== "string" || !command.btwId.trim() || command.recordId !== undefined)
-			) {
+			if (BACKGROUND_COMMANDS.has(command.type)) {
 				dispatchRpcInputFrame(command, this.#deps);
 				return;
 			}
 
-			let task: Promise<void>;
-			if ((command.type === "btw_cancel" && "btwId" in command) || command.type === "btw_release") {
-				let pending = false;
-				for (const start of this.#pendingBtw.keys()) {
-					if (start.btwId !== command.btwId) continue;
-					this.#pendingBtw.set(start, true);
-					pending = true;
-				}
-				task = this.#dispatchBtwControl(command, pending);
-			} else {
-				if (command.type === "btw_start") this.#pendingBtw.set(command, false);
-				task = this.#tail.then(
-					() => this.#dispatchSerialCommand(command),
-					() => this.#dispatchSerialCommand(command),
-				);
-				this.#tail = task.catch(() => {});
-			}
+			const task = this.#tail.then(
+				() => this.#dispatchSerialCommand(command),
+				() => this.#dispatchSerialCommand(command),
+			);
+			this.#tail = task.catch(() => {});
 			this.#tasks.add(task);
 			void task.finally(() => {
 				this.#tasks.delete(task);
@@ -687,37 +661,6 @@ export class RpcInputDispatcher {
 		} catch (err: unknown) {
 			const message = err instanceof Error ? err.message : String(err);
 			this.#deps.output(this.#deps.errorResponse(undefined, "parse", `Failed to parse command: ${message}`));
-		}
-	}
-
-	/** Invalidate accepted starts at a source-session boundary without reordering ordinary work. */
-	cancelPendingBtw(): void {
-		for (const command of this.#pendingBtw.keys()) this.#pendingBtw.set(command, true);
-	}
-
-	/** Stop side work before EOF/shutdown drains the ordinary command queue. */
-	closeBtw(): void {
-		this.#btwClosed = true;
-		this.cancelPendingBtw();
-	}
-
-	async #dispatchBtwControl(
-		command: Extract<RpcCommand, { type: "btw_cancel" | "btw_release" }>,
-		pending: boolean,
-	): Promise<void> {
-		try {
-			const response = await this.#deps.handleCommand(command);
-			if (pending) {
-				if (command.type === "btw_cancel" && !response.success && typeof command.btwId === "string") {
-					this.#deps.output({ type: "btw_update", btwId: command.btwId, state: "cancelled" });
-				}
-				this.#deps.output(successResponse(command.id, command.type, { btwId: command.btwId }));
-			} else {
-				this.#deps.output(response);
-			}
-		} catch (err: unknown) {
-			const message = err instanceof Error ? err.message : String(err);
-			this.#deps.output(this.#deps.errorResponse(command.id, command.type, message));
 		}
 	}
 
@@ -730,16 +673,6 @@ export class RpcInputDispatcher {
 
 	async #dispatchSerialCommand(command: RpcCommand): Promise<void> {
 		try {
-			if (command.type === "btw_start") {
-				const cancelled = this.#pendingBtw.get(command) || this.#btwClosed;
-				this.#pendingBtw.delete(command);
-				if (cancelled) {
-					this.#deps.output(
-						this.#deps.errorResponse(command.id, command.type, "BTW request cancelled before it started."),
-					);
-					return;
-				}
-			}
 			const awaited = dispatchRpcInputFrame(command, this.#deps);
 			if (awaited) await awaited;
 		} catch (err: unknown) {
@@ -1273,220 +1206,34 @@ export function requestRpcSelect(
 		response => parseValueDialogResponse(response, dialogOptions),
 	);
 }
-function successResponse<T extends RpcCommand["type"]>(
-	id: string | undefined,
-	command: T,
-	data?: object | null,
-): RpcResponse {
-	if (data === undefined) {
-		return { id, type: "response", command, success: true } as RpcResponse;
-	}
-	return { id, type: "response", command, success: true, data } as RpcResponse;
-}
 
-function errorResponse(id: string | undefined, command: string, message: string, code?: string): RpcResponse {
-	return { id, type: "response", command, success: false, error: message, ...(code ? { code } : {}) };
-}
-
-export function createFuraRpcRuntime(
-	session: AgentSession,
-	output: RpcOutput = () => {},
-	cancelPendingBtw?: () => void,
-): {
+/** Fura fork: `set_active_tools` answers with the active set after upstream filtering. */
+export function createFuraRpcRuntime(session: AgentSession): {
 	handleCommand(command: RpcCommand): Promise<RpcResponse | undefined>;
-	reconcileSession(): Promise<void>;
-	dispose(): Promise<void>;
 } {
-	type BtwRequest = {
-		question: string;
-		snapshot: DetachedBranchSnapshot;
-		controller: AbortController;
-		state: "running" | "completed" | "cancelled" | "error";
-		answer?: string;
-		assistantMessage?: AssistantMessage;
-	};
-	const btwRequests = new Map<string, BtwRequest>();
-	// Cancellation hides output immediately; the source remains occupied until the turn actually settles.
-	let btwTask: Promise<void> | undefined;
-	let btwClosed = false;
-	let btwSessionTransitions = 0;
-	let btwDisposal: Promise<void> | undefined;
-	const canPromoteBtw = (request: BtwRequest): boolean =>
-		request.state === "completed" && session.sessionManager.getLeafId() === request.snapshot.sourceLeafId;
-
-	const startBtw = (command: Extract<RpcCommand, { type: "btw_start" }>): RpcResponse => {
-		const question = command.question.trim();
-		if (!question) return errorResponse(command.id, "btw_start", "BTW question must not be empty.");
-		if (btwClosed) return errorResponse(command.id, "btw_start", "RPC BTW runtime is closed.");
-		if (btwSessionTransitions > 0) {
-			return errorResponse(command.id, "btw_start", "Cannot start BTW during a session transition.", "btw_active");
-		}
-		if (btwTask) {
-			return errorResponse(command.id, "btw_start", "A BTW request is already running.", "btw_active");
-		}
-		if (btwRequests.has(command.btwId)) {
-			return errorResponse(command.id, "btw_start", `BTW request ${command.btwId} already exists.`, "btw_exists");
-		}
-
-		const request: BtwRequest = {
-			question,
-			snapshot: session.captureBtwBranchSnapshot(),
-			controller: new AbortController(),
-			state: "running",
-		};
-		btwRequests.set(command.btwId, request);
-		const task: Promise<void> = Promise.resolve()
-			.then(async () => {
-				if (btwRequests.get(command.btwId) !== request || request.state !== "running") return;
-				output({ type: "btw_update", btwId: command.btwId, state: "started", question });
-				const result = await session.runEphemeralTurn({
-					promptText:
-						"Answer this side question briefly and directly using only the captured conversation context. " +
-						"Do not ask follow-up questions and do not use tools.\n\n" +
-						question,
-					baseMessages: session.btwMessagesFromSnapshot(request.snapshot),
-					signal: request.controller.signal,
-					onTextDelta: delta => {
-						if (btwRequests.get(command.btwId) !== request || request.state !== "running") return;
-						output({ type: "btw_update", btwId: command.btwId, state: "streaming", delta });
-					},
-				});
-				// The provider has drained; terminal listeners may immediately start another BTW.
-				btwTask = undefined;
-				if (btwRequests.get(command.btwId) !== request || request.state !== "running") return;
-				request.state = "completed";
-				request.answer = result.replyText;
-				request.assistantMessage = result.assistantMessage;
-				output({
-					type: "btw_update",
-					btwId: command.btwId,
-					state: "completed",
-					answer: result.replyText,
-					canPromote: canPromoteBtw(request),
-				});
-			})
-			.catch(error => {
-				if (btwTask === task) btwTask = undefined;
-				if (btwRequests.get(command.btwId) !== request || request.state !== "running") return;
-				request.state = "error";
-				output({
-					type: "btw_update",
-					btwId: command.btwId,
-					state: "error",
-					error: error instanceof Error ? error.message : String(error),
-				});
-			})
-			.finally(() => {
-				if (btwTask === task) btwTask = undefined;
-			});
-		btwTask = task;
-		return successResponse(command.id, "btw_start", { btwId: command.btwId });
-	};
-
-	const cancelBtw = (command: Extract<RpcCommand, { type: "btw_cancel" }>): RpcResponse => {
-		if (typeof command.btwId !== "string" || !command.btwId.trim()) {
-			return errorResponse(command.id, "btw_cancel", "btwId must be a non-empty string.");
-		}
-		if ("recordId" in command) {
-			return errorResponse(command.id, "btw_cancel", "btwId and recordId are mutually exclusive.");
-		}
-		const request = btwRequests.get(command.btwId);
-		if (!request) return errorResponse(command.id, "btw_cancel", `BTW request ${command.btwId} was not found.`);
-		if (request.state === "running") {
-			request.state = "cancelled";
-			request.controller.abort();
-			output({ type: "btw_update", btwId: command.btwId, state: "cancelled" });
-		}
-		return successResponse(command.id, "btw_cancel", { btwId: command.btwId });
-	};
-
-	const releaseBtw = (command: Extract<RpcCommand, { type: "btw_release" }>): RpcResponse => {
-		const request = btwRequests.get(command.btwId);
-		if (request?.state === "running") request.controller.abort();
-		btwRequests.delete(command.btwId);
-		return successResponse(command.id, "btw_release", { btwId: command.btwId });
-	};
-
-	const promoteBtw = async (command: Extract<RpcCommand, { type: "btw_promote" }>): Promise<RpcResponse> => {
-		const request = btwRequests.get(command.btwId);
-		if (!request?.assistantMessage || request.state !== "completed") {
-			return errorResponse(command.id, "btw_promote", `BTW request ${command.btwId} is not completed.`);
-		}
-		if (!canPromoteBtw(request)) {
-			return errorResponse(
-				command.id,
-				"btw_promote",
-				"The source conversation advanced after this BTW request started.",
-				"btw_source_advanced",
-			);
-		}
-		const promoted = await session.promoteBtwBranch(request.snapshot, request.question, request.assistantMessage);
-		btwRequests.delete(command.btwId);
-		return successResponse(command.id, "btw_promote", { btwId: command.btwId, ...promoted });
-	};
-	const cancelAllBtw = async (): Promise<void> => {
-		for (const [btwId, request] of btwRequests) {
-			if (request.state !== "running") continue;
-			request.state = "cancelled";
-			request.controller.abort();
-			output({ type: "btw_update", btwId, state: "cancelled" });
-		}
-		btwRequests.clear();
-		if (btwTask) {
-			await withTimeout(btwTask, 3_000, "Timed out draining RPC BTW request");
-		}
-	};
-
-	const dispose = (): Promise<void> => {
-		btwClosed = true;
-		btwDisposal ??= cancelAllBtw().catch(error => {
-			logger.warn("RPC BTW request still draining at shutdown deadline", { error: String(error) });
-		});
-		return btwDisposal;
-	};
-
 	const handleCommand = async (command: RpcCommand): Promise<RpcResponse | undefined> => {
+		if (command.type !== "set_active_tools") return undefined;
 		try {
-			switch (command.type) {
-				case "btw_start":
-					return startBtw(command);
-				case "btw_cancel":
-					return "btwId" in command ? cancelBtw(command) : undefined;
-				case "btw_release":
-					return releaseBtw(command);
-				case "btw_promote":
-					return await promoteBtw(command);
-				case "set_active_tools": {
-					await session.setActiveToolsByName(command.toolNames);
-					return successResponse(command.id, "set_active_tools", { toolNames: session.getActiveToolNames() });
-				}
-
-				default:
-					return undefined;
-			}
+			await session.setActiveToolsByName(command.toolNames);
+			return {
+				id: command.id,
+				type: "response",
+				command: "set_active_tools",
+				success: true,
+				data: { toolNames: session.getActiveToolNames() },
+			};
 		} catch (error) {
-			return errorResponse(command.id, command.type, error instanceof Error ? error.message : String(error));
+			return {
+				id: command.id,
+				type: "response",
+				command: command.type,
+				success: false,
+				error: error instanceof Error ? error.message : String(error),
+			};
 		}
 	};
 
-	session.setSessionBeforeSwitchReconciler?.(async () => {
-		btwSessionTransitions++;
-		const finish = (): void => {
-			// Starts can arrive while an extension-driven transition bypasses the RPC serial queue.
-			cancelPendingBtw?.();
-			btwSessionTransitions--;
-		};
-		try {
-			cancelPendingBtw?.();
-			await cancelAllBtw();
-			return finish;
-		} catch (error) {
-			finish();
-			throw error;
-		}
-	});
-
-	return { handleCommand, reconcileSession: cancelAllBtw, dispose };
+	return { handleCommand };
 }
 
 /** Sends an RPC input request, passing optional secret masking and timeout metadata. */
@@ -2106,7 +1853,7 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 	const subagentRegistry = subagentEventBus ? new RpcSubagentRegistry(subagentEventBus, output) : undefined;
 	const activity = new RpcActivity(session, subagentRegistry);
 	const disableRecaps = options.enableRecaps ? enableRpcSessionRecaps(session) : undefined;
-	const furaRuntime = createFuraRpcRuntime(session, output, () => inputDispatcher.cancelPendingBtw());
+	const furaRuntime = createFuraRpcRuntime(session);
 
 	// Shutdown request flag (wrapped in object to allow mutation with const)
 	const shutdownState = { requested: false };
@@ -2391,7 +2138,6 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 		onShutdown: () => {
 			shutdownState.requested = true;
 			dictationBridge.dispose();
-			void furaRuntime.dispose();
 		},
 		trackAgentInvokingMessage: task => {
 			extensionUserMessageTracker.trackAgentMessageTask(task);
@@ -2409,10 +2155,8 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 		promptResults.observe(event);
 		settleWatcher.observe(event);
 	});
-	session.setSessionSwitchReconciler(() => furaRuntime.reconcileSession());
 	await goalController.reconcile();
 	await goalController.settled();
-	await furaRuntime.reconcileSession();
 
 	// Discriminates a store failure from any other dispose rejection below.
 	let persistenceFailure: Error | undefined;
@@ -3647,8 +3391,6 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 	const shutdownCoordinator = new RpcShutdownCoordinator({
 		isShutdownRequested: () => shutdownState.requested,
 		performShutdown: async () => {
-			inputDispatcher.closeBtw();
-			await furaRuntime.dispose();
 			// Route through the idempotent session.dispose() so the browser
 			// reaper (releaseTabsForOwner) and other bounded teardown run before
 			// the process exits. dispose() also emits `session_shutdown`, so we
@@ -3694,8 +3436,6 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 	hostUriBridge.clear("RPC client disconnected before host URI request completed");
 	dictationBridge.dispose();
 	await liveBridge.stop();
-	inputDispatcher.closeBtw();
-	await furaRuntime.dispose();
 	await inputDispatcher.drain();
 	// A backgrounded builtin (e.g. a /mcp reauth browser wait) must not park
 	// the drain: tear it down now that the client is gone.

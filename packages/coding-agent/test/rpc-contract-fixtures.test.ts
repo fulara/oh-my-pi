@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { Effort } from "@oh-my-pi/pi-ai";
+import type { RpcBtwRecordFrame } from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-types";
+import { getBtwRecordInject } from "@oh-my-pi/pi-coding-agent/session/btw-history-model";
 import { rpcContractFixtures } from "./fixtures/rpc-contract/frames";
 
 const requiredFixtureNames = [
@@ -19,19 +21,15 @@ const requiredFixtureNames = [
 	"response-get-available-commands",
 	"available-commands-update",
 	"prompt-result",
-	"command-btw-start",
+	"command-btw",
 	"command-btw-cancel",
-	"command-btw-release",
-	"command-btw-promote",
-	"response-btw-start",
+	"command-get-btw-history",
+	"response-btw",
 	"response-btw-cancel",
-	"response-btw-release",
-	"response-btw-promote",
-	"event-btw-started",
-	"event-btw-streaming",
-	"event-btw-completed",
-	"event-btw-cancelled",
-	"event-btw-error",
+	"response-get-btw-history",
+	"event-btw-record",
+	"event-btw-record-inject",
+	"event-btw-delta",
 	"command-output",
 	"session-info-update",
 	"config-update",
@@ -227,22 +225,37 @@ describe("RPC contract fixtures", () => {
 		});
 	});
 
-	test("BTW fixtures cover every command and update state", () => {
-		const commands = ["btw_start", "btw_cancel", "btw_release", "btw_promote"];
-		for (const command of commands) {
-			expect(frameFor(`command-${command.replace("_", "-")}`)).toMatchObject({ type: command });
-			expect(frameFor(`response-${command.replace("_", "-")}`)).toMatchObject({
-				type: "response",
-				command,
-				success: true,
-			});
-		}
-		expect(
-			["started", "streaming", "completed", "cancelled", "error"].map(state => frameFor(`event-btw-${state}`).state),
-		).toEqual(["started", "streaming", "completed", "cancelled", "error"]);
-		expect(frameFor("event-btw-completed")).toMatchObject({
-			answer: "The new shape makes ownership explicit.",
-			canPromote: true,
+	test("BTW fixtures match the upstream side-question contract", () => {
+		expect(frameFor("command-btw")).toEqual({
+			id: "cmd-btw-1",
+			type: "btw",
+			question: "Should the retry keep the lock?",
+			recordId: "btw-record-1",
+			inject: true,
+		});
+		expect(frameFor("command-btw-cancel")).toEqual({
+			id: "cmd-btw-cancel-1",
+			type: "btw_cancel",
+			recordId: "btw-record-1",
+		});
+		expect(frameFor("response-btw-cancel")).toMatchObject({ command: "btw_cancel", data: { cancelled: true } });
+
+		// A record without `inject` must be one whose latest turn has no complete inject block.
+		const running = frameFor("event-btw-record") as unknown as RpcBtwRecordFrame;
+		expect(running).not.toHaveProperty("inject");
+		expect(running.record.followUps?.at(-1)?.status).toBe("running");
+		expect(getBtwRecordInject(running.record)).toBeUndefined();
+
+		// The frame's `inject` is the parsed block of the latest turn, as the runtime emits it.
+		const completed = frameFor("event-btw-record-inject") as unknown as RpcBtwRecordFrame;
+		expect(completed.inject).toBe("Keep the lock around the retry.");
+		expect(getBtwRecordInject(completed.record)).toBe(completed.inject);
+		const history = frameFor("response-get-btw-history") as { data: { records: unknown[] } };
+		expect(history.data.records).toEqual([completed.record]);
+		expect(frameFor("event-btw-delta")).toEqual({
+			type: "btw_delta",
+			recordId: running.record.id,
+			delta: "Yes, keep the lock",
 		});
 	});
 

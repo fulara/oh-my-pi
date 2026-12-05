@@ -337,7 +337,7 @@ describe("AgentSession session skills", () => {
 		expect(text(h.mock.calls[2].context)).not.toContain("ALPHA_MARK");
 	});
 
-	it("redacts raw plain and regex secrets before XML encoding in main and captured BTW provider contexts", async () => {
+	it("redacts raw plain and regex secrets before XML encoding in the main provider context", async () => {
 		const plain = "plain&secret<123>";
 		const regexSecret = "regex<&456>";
 		const obfuscator = new SecretObfuscator(
@@ -351,11 +351,6 @@ describe("AgentSession session skills", () => {
 		const id = await h.skill(plain, `PUBLIC_GUIDANCE ${plain} ${regexSecret}`);
 		await apply(h.session, [id]);
 		await h.agent.prompt("main task");
-		const snapshot = h.session.captureBtwBranchSnapshot();
-		await h.session.runEphemeralTurn({
-			promptText: "side task",
-			baseMessages: h.session.btwMessagesFromSnapshot(snapshot),
-		});
 		for (const call of h.mock.calls) {
 			const providerText = text(call.context);
 			const decoded = providerText.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
@@ -644,7 +639,7 @@ describe("AgentSession session skills", () => {
 		expect(JSON.stringify(h.manager.getEntries())).not.toContain("MUST_NOT_COMMIT");
 	});
 
-	it("publishes only after atomic persistence, excludes staged entries from main and BTW, and guards lifecycle and final identity", async () => {
+	it("publishes only after atomic persistence, excludes staged entries from main, and guards lifecycle and final identity", async () => {
 		const h = await harness();
 		const a = await h.skill("alpha", "A_MARK");
 		const b = await h.skill("beta", "B_MARK");
@@ -662,7 +657,6 @@ describe("AgentSession session skills", () => {
 		try {
 			expect(h.session.getSessionSkillsState().selected).toEqual(initial.selected);
 			expect(h.session.getSessionSkillsState().applying).toBe(true);
-			expect(() => h.session.captureBtwBranchSnapshot()).toThrow();
 			await expect(h.session.newSession()).rejects.toThrow();
 			expect(() => h.session.freshSession()).toThrow();
 			await h.agent.prompt("during apply");
@@ -700,30 +694,18 @@ describe("AgentSession session skills", () => {
 		expect(resumed.mock.calls).toHaveLength(0);
 	});
 
-	it("pins BTW captured guidance independently and promotion inherits the captured metadata", async () => {
+	it("keeps session-skill guidance out of side turns", async () => {
 		const h = await harness();
-		const a = await h.skill("alpha", "CAPTURED_MARK");
-		const b = await h.skill("beta", "LATER_MARK");
+		const a = await h.skill("alpha", "MAIN_ONLY_MARK");
 		await apply(h.session, [a]);
 		h.manager.appendMessage(userMsg("seed"));
 		await h.manager.flush();
-		const snapshot = h.session.captureBtwBranchSnapshot();
-		await apply(h.session, [b]);
-		await h.session.runEphemeralTurn({
-			promptText: "side question",
-			baseMessages: h.session.btwMessagesFromSnapshot(snapshot),
-		});
-		expect(text(h.mock.calls[0].context)).toContain("CAPTURED_MARK");
-		expect(text(h.mock.calls[0].context)).not.toContain("LATER_MARK");
-		await h.session.runEphemeralTurn({ promptText: "unrelated side caller" });
-		expect(text(h.mock.calls[1].context)).not.toContain("LATER_MARK");
-		expect(text(h.mock.calls[1].context)).not.toContain("CAPTURED_MARK");
-		const result = await h.session.promoteBtwBranch(snapshot, "side question", assistantMsg("side answer"));
-		const promoted = await harness({ manager: await SessionManager.open(result.sessionFile) });
-		await promoted.agent.prompt("continue promoted");
-		expect(text(promoted.mock.calls[0].context)).toContain("CAPTURED_MARK");
-		expect(text(promoted.mock.calls[0].context)).not.toContain("LATER_MARK");
+		await h.session.runEphemeralTurn({ promptText: "side question" });
+		expect(text(h.mock.calls[0].context)).not.toContain("MAIN_ONLY_MARK");
+		await h.agent.prompt("main task");
+		expect(text(h.mock.calls[1].context)).toContain("MAIN_ONLY_MARK");
 	});
+
 	it("reconciles the adopted branch inside a deferred switch callback and restores the original selection on rollback", async () => {
 		const h = await harness();
 		const a = await h.skill("alpha", "ORIGINAL_MARK");

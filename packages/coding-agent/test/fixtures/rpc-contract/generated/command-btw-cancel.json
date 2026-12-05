@@ -1,5 +1,5 @@
 {
   "id": "cmd-btw-cancel-1",
   "type": "btw_cancel",
-  "btwId": "btw-1"
+  "recordId": "btw-record-1"
 }
