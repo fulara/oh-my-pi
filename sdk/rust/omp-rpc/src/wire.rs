@@ -339,6 +339,75 @@ impl<'de> Deserialize<'de> for ImageContent {
 	}
 }
 
+/// Inline image; also the shape hosts send with prompts.
+///
+/// Open record: declared fields are decoded leniently (a value that does not fit stays
+/// in `extra`) and every other key is kept in `extra`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct BranchImageContent {
+	pub r#type: Option<LitImage>,
+	/// Base64-encoded image bytes.
+	pub data: Option<String>,
+	pub mime_type: Option<String>,
+	pub detail: Option<BranchImageContentDetail>,
+	pub url: Option<String>,
+	pub provider_file: Option<Map<String, Value>>,
+	/// Every key not decoded into a declared field.
+	pub extra: Map<String, Value>,
+}
+
+impl Serialize for BranchImageContent {
+	fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+		let mut map = serializer.serialize_map(None)?;
+		if let Some(value) = &self.r#type {
+			map.serialize_entry("type", value)?;
+		}
+		if let Some(value) = &self.data {
+			map.serialize_entry("data", value)?;
+		}
+		if let Some(value) = &self.mime_type {
+			map.serialize_entry("mimeType", value)?;
+		}
+		if let Some(value) = &self.detail {
+			map.serialize_entry("detail", value)?;
+		}
+		if let Some(value) = &self.url {
+			map.serialize_entry("url", value)?;
+		}
+		if let Some(value) = &self.provider_file {
+			map.serialize_entry("providerFile", value)?;
+		}
+		for (key, value) in &self.extra {
+			match key.as_str() {
+				"type" if self.r#type.is_some() => continue,
+				"data" if self.data.is_some() => continue,
+				"mimeType" if self.mime_type.is_some() => continue,
+				"detail" if self.detail.is_some() => continue,
+				"url" if self.url.is_some() => continue,
+				"providerFile" if self.provider_file.is_some() => continue,
+				_ => {}
+			}
+			map.serialize_entry(key, value)?;
+		}
+		map.end()
+	}
+}
+
+impl<'de> Deserialize<'de> for BranchImageContent {
+	fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+		let mut extra = Map::<String, Value>::deserialize(deserializer)?;
+		Ok(Self {
+			r#type: take(&mut extra, "type"),
+			data: take(&mut extra, "data"),
+			mime_type: take(&mut extra, "mimeType"),
+			detail: take(&mut extra, "detail"),
+			url: take(&mut extra, "url"),
+			provider_file: take(&mut extra, "providerFile"),
+			extra,
+		})
+	}
+}
+
 /// Inline audio attachment carried in user or tool-result messages.
 ///
 /// Open record: declared fields are decoded leniently (a value that does not fit stays
@@ -3049,6 +3118,195 @@ impl SubagentStatus {
 	}
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ActivityKind {
+	#[serde(rename = "job")]
+	Job,
+	#[serde(rename = "agent")]
+	Agent,
+	#[serde(rename = "service")]
+	Service,
+}
+
+impl ActivityKind {
+	/// Wire value.
+	pub fn as_str(self) -> &'static str {
+		match self {
+			Self::Job => "job",
+			Self::Agent => "agent",
+			Self::Service => "service",
+		}
+	}
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ActivityStatus {
+	#[serde(rename = "pending")]
+	Pending,
+	#[serde(rename = "running")]
+	Running,
+	#[serde(rename = "completed")]
+	Completed,
+	#[serde(rename = "failed")]
+	Failed,
+	#[serde(rename = "cancelled")]
+	Cancelled,
+	#[serde(rename = "starting")]
+	Starting,
+	#[serde(rename = "ready")]
+	Ready,
+	#[serde(rename = "restarting")]
+	Restarting,
+	#[serde(rename = "stopping")]
+	Stopping,
+	#[serde(rename = "exited")]
+	Exited,
+	#[serde(rename = "aborted")]
+	Aborted,
+}
+
+impl ActivityStatus {
+	/// Wire value.
+	pub fn as_str(self) -> &'static str {
+		match self {
+			Self::Pending => "pending",
+			Self::Running => "running",
+			Self::Completed => "completed",
+			Self::Failed => "failed",
+			Self::Cancelled => "cancelled",
+			Self::Starting => "starting",
+			Self::Ready => "ready",
+			Self::Restarting => "restarting",
+			Self::Stopping => "stopping",
+			Self::Exited => "exited",
+			Self::Aborted => "aborted",
+		}
+	}
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ActivityItem {
+	pub id: String,
+	pub kind: ActivityKind,
+	pub label: String,
+	pub status: ActivityStatus,
+	#[serde(rename = "startedAt")]
+	pub started_at: f64,
+	#[serde(rename = "detailAvailable")]
+	pub detail_available: bool,
+	#[serde(rename = "endedAt", default, skip_serializing_if = "Option::is_none")]
+	pub ended_at: Option<f64>,
+	#[serde(rename = "toolCallId", default, skip_serializing_if = "Option::is_none")]
+	pub tool_call_id: Option<String>,
+	#[serde(rename = "exitCode", default, skip_serializing_if = "Option::is_none")]
+	pub exit_code: Option<i64>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub queued: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ActivitySourceState {
+	pub available: bool,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ActivitySources {
+	pub jobs: ActivitySourceState,
+	pub agents: ActivitySourceState,
+	pub services: ActivitySourceState,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SessionActivitySnapshot {
+	#[serde(rename = "sessionId")]
+	pub session_id: String,
+	pub generation: String,
+	#[serde(rename = "observedAt")]
+	pub observed_at: f64,
+	pub items: Vec<ActivityItem>,
+	pub sources: ActivitySources,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SessionActivityDetail {
+	#[serde(rename = "sessionId")]
+	pub session_id: String,
+	pub generation: String,
+	pub kind: ActivityKind,
+	#[serde(rename = "activityId")]
+	pub activity_id: String,
+	pub text: String,
+	pub truncated: bool,
+	#[serde(rename = "observedAt")]
+	pub observed_at: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SessionRecap {
+	pub id: i64,
+	pub text: String,
+	#[serde(rename = "createdAt")]
+	pub created_at: f64,
+	#[serde(rename = "sourceLeafId", deserialize_with = "Deserialize::deserialize")]
+	pub source_leaf_id: Option<String>,
+	#[serde(deserialize_with = "Deserialize::deserialize")]
+	pub stale: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SessionRecapSnapshot {
+	#[serde(rename = "sessionId")]
+	pub session_id: String,
+	pub enabled: bool,
+	#[serde(rename = "idleSeconds")]
+	pub idle_seconds: f64,
+	pub generating: bool,
+	#[serde(deserialize_with = "Deserialize::deserialize")]
+	pub recap: Option<SessionRecap>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SessionSkillDescriptor {
+	pub id: String,
+	pub name: String,
+	pub hash: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SessionSkillCatalogEntry {
+	pub id: String,
+	pub name: String,
+	pub description: String,
+	pub status: SessionSkillCatalogEntryStatus,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SessionSkillsState {
+	#[serde(rename = "sessionId")]
+	pub session_id: String,
+	#[serde(rename = "journalSessionId")]
+	pub journal_session_id: String,
+	pub revision: String,
+	pub selected: Vec<SessionSkillDescriptor>,
+	#[serde(rename = "activeRevision")]
+	pub active_revision: String,
+	pub active: Vec<SessionSkillDescriptor>,
+	pub pending: bool,
+	pub applying: bool,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SessionSkillsCatalogResult {
+	pub state: SessionSkillsState,
+	pub catalog: Vec<SessionSkillCatalogEntry>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TodoItem {
 	pub content: String,
@@ -3355,6 +3613,9 @@ pub struct SessionState {
 	pub continue_shortcuts: Option<Vec<String>>,
 	#[serde(rename = "sessionFile", default, skip_serializing_if = "Option::is_none")]
 	pub session_file: Option<String>,
+	/// Runtime working directory; differs from the session header's cwd when that directory is missing.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub cwd: Option<String>,
 	#[serde(rename = "sessionName", default, skip_serializing_if = "Option::is_none")]
 	pub session_name: Option<String>,
 	#[serde(rename = "autoCompactionEnabled", default = "default_session_state_auto_compaction_enabled")]
@@ -3425,6 +3686,8 @@ pub struct SessionState {
 	/// Loop mode; null when off. `/loop` switches it.
 	#[serde(default = "default_session_state_loop")]
 	pub r#loop: Option<LoopState>,
+	#[serde(rename = "sessionSkills", default, skip_serializing_if = "Option::is_none")]
+	pub session_skills: Option<SessionSkillsState>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -3671,11 +3934,14 @@ pub struct BranchMessage {
 	#[serde(rename = "entryId")]
 	pub entry_id: String,
 	pub text: String,
+	#[serde(rename = "imageCount")]
+	pub image_count: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BranchResult {
 	pub text: String,
+	pub images: Vec<BranchImageContent>,
 	pub cancelled: bool,
 }
 
@@ -3831,6 +4097,12 @@ pub struct SubagentSnapshot {
 	pub assignment: Option<String>,
 	#[serde(rename = "sessionFile", default, skip_serializing_if = "Option::is_none")]
 	pub session_file: Option<String>,
+	#[serde(rename = "parentSessionId", default, skip_serializing_if = "Option::is_none")]
+	pub parent_session_id: Option<String>,
+	#[serde(rename = "sessionId", default, skip_serializing_if = "Option::is_none")]
+	pub session_id: Option<String>,
+	#[serde(rename = "startedAt", default, skip_serializing_if = "Option::is_none")]
+	pub started_at: Option<i64>,
 	/// Raw `AgentProgress` record.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub progress: Option<Map<String, Value>>,
@@ -4334,6 +4606,12 @@ pub struct RetryFallbackSucceededEvent {
 pub struct ModelChangedEvent {}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SessionSkillsUpdatedEvent {
+	#[serde(rename = "sessionSkills")]
+	pub session_skills: SessionSkillsState,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ConfigWarningsChangedEvent {}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -4451,6 +4729,7 @@ pub enum RpcAgentEvent {
 	RetryFallbackApplied(RetryFallbackAppliedEvent),
 	RetryFallbackSucceeded(RetryFallbackSucceededEvent),
 	ModelChanged(ModelChangedEvent),
+	SessionSkillsUpdated(SessionSkillsUpdatedEvent),
 	ConfigWarningsChanged(ConfigWarningsChangedEvent),
 	AdvisorCostChanged(AdvisorCostChangedEvent),
 	AdvisorYielded(AdvisorYieldedEvent),
@@ -4500,6 +4779,7 @@ impl RpcAgentEvent {
 			Some("retry_fallback_applied") => |value| serde_json::from_value(value).map(Self::RetryFallbackApplied),
 			Some("retry_fallback_succeeded") => |value| serde_json::from_value(value).map(Self::RetryFallbackSucceeded),
 			Some("model_changed") => |value| serde_json::from_value(value).map(Self::ModelChanged),
+			Some("session_skills_updated") => |value| serde_json::from_value(value).map(Self::SessionSkillsUpdated),
 			Some("config_warnings_changed") => |value| serde_json::from_value(value).map(Self::ConfigWarningsChanged),
 			Some("advisor_cost_changed") => |value| serde_json::from_value(value).map(Self::AdvisorCostChanged),
 			Some("advisor_yielded") => |value| serde_json::from_value(value).map(Self::AdvisorYielded),
@@ -4547,6 +4827,7 @@ impl Serialize for RpcAgentEvent {
 			Self::RetryFallbackApplied(member) => serialize_tagged(member, &[("type", "retry_fallback_applied")], serializer),
 			Self::RetryFallbackSucceeded(member) => serialize_tagged(member, &[("type", "retry_fallback_succeeded")], serializer),
 			Self::ModelChanged(member) => serialize_tagged(member, &[("type", "model_changed")], serializer),
+			Self::SessionSkillsUpdated(member) => serialize_tagged(member, &[("type", "session_skills_updated")], serializer),
 			Self::ConfigWarningsChanged(member) => serialize_tagged(member, &[("type", "config_warnings_changed")], serializer),
 			Self::AdvisorCostChanged(member) => serialize_tagged(member, &[("type", "advisor_cost_changed")], serializer),
 			Self::AdvisorYielded(member) => serialize_tagged(member, &[("type", "advisor_yielded")], serializer),
@@ -4696,6 +4977,10 @@ pub struct SubagentLifecyclePayload {
 	pub session_file: Option<String>,
 	#[serde(rename = "parentToolCallId", default, skip_serializing_if = "Option::is_none")]
 	pub parent_tool_call_id: Option<String>,
+	#[serde(rename = "parentSessionId", default, skip_serializing_if = "Option::is_none")]
+	pub parent_session_id: Option<String>,
+	#[serde(rename = "sessionId", default, skip_serializing_if = "Option::is_none")]
+	pub session_id: Option<String>,
 	/// The subagent runs as a detached background job.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub detached: Option<bool>,
@@ -5349,6 +5634,16 @@ pub struct HostToolUpdate {
 	pub partial_result: HostToolResultPayload,
 }
 
+/// Background job a successful host tool result starts for the calling agent.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HostToolBackground {
+	/// Job id; a call naming an already registered job fails.
+	#[serde(rename = "jobId")]
+	pub job_id: String,
+	/// Job label shown in job listings and activity.
+	pub label: String,
+}
+
 /// Completes a pending host tool call; `isError` surfaces the content as a tool error.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HostToolResult {
@@ -5356,6 +5651,16 @@ pub struct HostToolResult {
 	pub result: HostToolResultPayload,
 	#[serde(rename = "isError", default, skip_serializing_if = "Option::is_none")]
 	pub is_error: Option<bool>,
+	/// Register a `host` background job owned by the calling agent; the call resolves with `result` at once and `host_job_settle` completes the job. Ignored with `isError`.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub background: Option<HostToolBackground>,
+}
+
+/// A host background job was cancelled by the agent's job tools, or a session switch, reset or shutdown, or could not be registered; a later `host_job_settle` for it fails.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HostJobCancelEvent {
+	#[serde(rename = "jobId")]
+	pub job_id: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -5612,6 +5917,8 @@ pub enum RpcNotification {
 	LoopUpdated(LoopUpdatedEvent),
 	/// An event could not fit within the transport limits and was dropped.
 	RpcFrameError(RpcFrameErrorEvent),
+	/// A host background job was cancelled by the agent's job tools, or a session switch, reset or shutdown, or could not be registered; a later `host_job_settle` for it fails.
+	HostJobCancel(HostJobCancelEvent),
 	/// A session event, discriminated by `type`; `set_event_filter` selects which are sent.
 	RpcAgentEvent(RpcAgentEvent),
 	/// A frame whose discriminator this binding does not know; the raw JSON is kept.
@@ -5646,7 +5953,8 @@ impl RpcNotification {
 			Some("config_update") => |value| serde_json::from_value(value).map(Self::ConfigUpdate),
 			Some("loop_updated") => |value| serde_json::from_value(value).map(Self::LoopUpdated),
 			Some("rpc_frame_error") => |value| serde_json::from_value(value).map(Self::RpcFrameError),
-			Some("agent_start" | "agent_end" | "turn_start" | "turn_end" | "message_start" | "message_update" | "message_end" | "tool_execution_start" | "tool_execution_update" | "tool_stream_update" | "tool_execution_end" | "auto_compaction_start" | "auto_compaction_end" | "manual_compaction_start" | "manual_compaction_end" | "auto_retry_start" | "auto_retry_end" | "cache_warming_start" | "cache_warming_end" | "retry_fallback_applied" | "retry_fallback_succeeded" | "model_changed" | "config_warnings_changed" | "advisor_cost_changed" | "advisor_yielded" | "advisor_catchup_start" | "advisor_catchup_end" | "ttsr_triggered" | "todo_reminder" | "todo_auto_clear" | "todo_updated" | "irc_message" | "notice" | "thinking_level_changed" | "goal_updated" | "queue_update") => |value| serde_json::from_value(value).map(Self::RpcAgentEvent),
+			Some("host_job_cancel") => |value| serde_json::from_value(value).map(Self::HostJobCancel),
+			Some("agent_start" | "agent_end" | "turn_start" | "turn_end" | "message_start" | "message_update" | "message_end" | "tool_execution_start" | "tool_execution_update" | "tool_stream_update" | "tool_execution_end" | "auto_compaction_start" | "auto_compaction_end" | "manual_compaction_start" | "manual_compaction_end" | "auto_retry_start" | "auto_retry_end" | "cache_warming_start" | "cache_warming_end" | "retry_fallback_applied" | "retry_fallback_succeeded" | "model_changed" | "session_skills_updated" | "config_warnings_changed" | "advisor_cost_changed" | "advisor_yielded" | "advisor_catchup_start" | "advisor_catchup_end" | "ttsr_triggered" | "todo_reminder" | "todo_auto_clear" | "todo_updated" | "irc_message" | "notice" | "thinking_level_changed" | "goal_updated" | "queue_update") => |value| serde_json::from_value(value).map(Self::RpcAgentEvent),
 			_ => |value| Ok(Self::Unknown(value)),
 		};
 		decode(value)
@@ -5680,6 +5988,7 @@ impl Serialize for RpcNotification {
 			Self::ConfigUpdate(member) => serialize_tagged(member, &[("type", "config_update")], serializer),
 			Self::LoopUpdated(member) => serialize_tagged(member, &[("type", "loop_updated")], serializer),
 			Self::RpcFrameError(member) => serialize_tagged(member, &[("type", "rpc_frame_error")], serializer),
+			Self::HostJobCancel(member) => serialize_tagged(member, &[("type", "host_job_cancel")], serializer),
 			Self::RpcAgentEvent(member) => member.serialize(serializer),
 			Self::Unknown(value) => value.serialize(serializer),
 		}
@@ -5711,7 +6020,7 @@ impl RpcServerFrame {
 		let decode: fn(Value) -> Result<Self, serde_json::Error> = match value.get("type").and_then(Value::as_str) {
 			Some("response") => |value| serde_json::from_value(value).map(Self::Response),
 			Some("host_tool_call" | "host_tool_cancel" | "host_uri_request" | "host_uri_cancel") => |value| serde_json::from_value(value).map(Self::RpcHostRequest),
-			Some("ready" | "prompt_result" | "session_settled" | "extension_error" | "extension_ui_request" | "available_commands_update" | "subagent_lifecycle" | "subagent_progress" | "subagent_event" | "live_phase" | "live_levels" | "live_transcript" | "live_end" | "dictation_state" | "dictation_transcript" | "dictation_levels" | "dictation_end" | "btw_delta" | "btw_record" | "command_output" | "session_info_update" | "config_update" | "loop_updated" | "rpc_frame_error" | "agent_start" | "agent_end" | "turn_start" | "turn_end" | "message_start" | "message_update" | "message_end" | "tool_execution_start" | "tool_execution_update" | "tool_stream_update" | "tool_execution_end" | "auto_compaction_start" | "auto_compaction_end" | "manual_compaction_start" | "manual_compaction_end" | "auto_retry_start" | "auto_retry_end" | "cache_warming_start" | "cache_warming_end" | "retry_fallback_applied" | "retry_fallback_succeeded" | "model_changed" | "config_warnings_changed" | "advisor_cost_changed" | "advisor_yielded" | "advisor_catchup_start" | "advisor_catchup_end" | "ttsr_triggered" | "todo_reminder" | "todo_auto_clear" | "todo_updated" | "irc_message" | "notice" | "thinking_level_changed" | "goal_updated" | "queue_update") => |value| serde_json::from_value(value).map(Self::RpcNotification),
+			Some("ready" | "prompt_result" | "session_settled" | "extension_error" | "extension_ui_request" | "available_commands_update" | "subagent_lifecycle" | "subagent_progress" | "subagent_event" | "live_phase" | "live_levels" | "live_transcript" | "live_end" | "dictation_state" | "dictation_transcript" | "dictation_levels" | "dictation_end" | "btw_delta" | "btw_record" | "command_output" | "session_info_update" | "config_update" | "loop_updated" | "rpc_frame_error" | "host_job_cancel" | "agent_start" | "agent_end" | "turn_start" | "turn_end" | "message_start" | "message_update" | "message_end" | "tool_execution_start" | "tool_execution_update" | "tool_stream_update" | "tool_execution_end" | "auto_compaction_start" | "auto_compaction_end" | "manual_compaction_start" | "manual_compaction_end" | "auto_retry_start" | "auto_retry_end" | "cache_warming_start" | "cache_warming_end" | "retry_fallback_applied" | "retry_fallback_succeeded" | "model_changed" | "session_skills_updated" | "config_warnings_changed" | "advisor_cost_changed" | "advisor_yielded" | "advisor_catchup_start" | "advisor_catchup_end" | "ttsr_triggered" | "todo_reminder" | "todo_auto_clear" | "todo_updated" | "irc_message" | "notice" | "thinking_level_changed" | "goal_updated" | "queue_update") => |value| serde_json::from_value(value).map(Self::RpcNotification),
 			_ => |value| Ok(Self::Unknown(value)),
 		};
 		decode(value)
@@ -5753,6 +6062,8 @@ pub struct PromptParams {
 	/// Images attached to the message.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub images: Option<Vec<ImageContent>>,
+	#[serde(rename = "clientMessageId", default, skip_serializing_if = "Option::is_none")]
+	pub client_message_id: Option<String>,
 	#[serde(rename = "streamingBehavior", default, skip_serializing_if = "Option::is_none")]
 	pub streaming_behavior: Option<StreamingBehavior>,
 }
@@ -5763,6 +6074,8 @@ pub struct SteerParams {
 	/// Images attached to the message.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub images: Option<Vec<ImageContent>>,
+	#[serde(rename = "clientMessageId", default, skip_serializing_if = "Option::is_none")]
+	pub client_message_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -5771,6 +6084,8 @@ pub struct FollowUpParams {
 	/// Images attached to the message.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub images: Option<Vec<ImageContent>>,
+	#[serde(rename = "clientMessageId", default, skip_serializing_if = "Option::is_none")]
+	pub client_message_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -5821,6 +6136,48 @@ pub struct OpenSessionParams {
 	pub provider: Option<String>,
 	#[serde(rename = "modelId", default, skip_serializing_if = "Option::is_none")]
 	pub model_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GetActivityParams {
+	#[serde(rename = "sessionId")]
+	pub session_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GetActivityDetailParams {
+	#[serde(rename = "sessionId")]
+	pub session_id: String,
+	pub generation: String,
+	pub kind: ActivityKind,
+	#[serde(rename = "activityId")]
+	pub activity_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GetSessionRecapParams {
+	#[serde(rename = "sessionId")]
+	pub session_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GetSessionSkillsParams {
+	#[serde(rename = "sessionId")]
+	pub session_id: String,
+	#[serde(rename = "journalSessionId")]
+	pub journal_session_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SetSessionSkillsParams {
+	#[serde(rename = "sessionId")]
+	pub session_id: String,
+	#[serde(rename = "journalSessionId")]
+	pub journal_session_id: String,
+	#[serde(rename = "expectedRevision")]
+	pub expected_revision: String,
+	#[serde(rename = "skillIds")]
+	pub skill_ids: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -5880,6 +6237,18 @@ pub struct SetTodosResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SetActiveToolsParams {
+	#[serde(rename = "toolNames")]
+	pub tool_names: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SetActiveToolsResult {
+	#[serde(rename = "toolNames")]
+	pub tool_names: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SetHostToolsParams {
 	pub tools: Vec<HostToolDefinition>,
 }
@@ -5888,6 +6257,17 @@ pub struct SetHostToolsParams {
 pub struct SetHostToolsResult {
 	#[serde(rename = "toolNames")]
 	pub tool_names: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HostJobSettleParams {
+	#[serde(rename = "jobId")]
+	pub job_id: String,
+	/// Result delivered to the owning agent; the failure reason when `isError` is true.
+	pub text: String,
+	/// Settle the job as failed.
+	#[serde(rename = "isError", default, skip_serializing_if = "Option::is_none")]
+	pub is_error: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -6344,6 +6724,30 @@ impl ImageContentDetail {
 	}
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum BranchImageContentDetail {
+	#[serde(rename = "auto")]
+	Auto,
+	#[serde(rename = "low")]
+	Low,
+	#[serde(rename = "high")]
+	High,
+	#[serde(rename = "original")]
+	Original,
+}
+
+impl BranchImageContentDetail {
+	/// Wire value.
+	pub fn as_str(self) -> &'static str {
+		match self {
+			Self::Auto => "auto",
+			Self::Low => "low",
+			Self::High => "high",
+			Self::Original => "original",
+		}
+	}
+}
+
 /// The constant `"audio"`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct LitAudio;
@@ -6502,6 +6906,27 @@ impl AssistantErrorEventReason {
 		match self {
 			Self::Aborted => "aborted",
 			Self::Error => "error",
+		}
+	}
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum SessionSkillCatalogEntryStatus {
+	#[serde(rename = "available")]
+	Available,
+	#[serde(rename = "changed")]
+	Changed,
+	#[serde(rename = "missing")]
+	Missing,
+}
+
+impl SessionSkillCatalogEntryStatus {
+	/// Wire value.
+	pub fn as_str(self) -> &'static str {
+		match self {
+			Self::Available => "available",
+			Self::Changed => "changed",
+			Self::Missing => "missing",
 		}
 	}
 }
@@ -6841,6 +7266,8 @@ pub struct PromptCommand {
 	/// Images attached to the message.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub images: Option<Vec<ImageContent>>,
+	#[serde(rename = "clientMessageId", default, skip_serializing_if = "Option::is_none")]
+	pub client_message_id: Option<String>,
 	#[serde(rename = "streamingBehavior", default, skip_serializing_if = "Option::is_none")]
 	pub streaming_behavior: Option<StreamingBehavior>,
 }
@@ -6862,6 +7289,8 @@ pub struct SteerCommand {
 	/// Images attached to the message.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub images: Option<Vec<ImageContent>>,
+	#[serde(rename = "clientMessageId", default, skip_serializing_if = "Option::is_none")]
+	pub client_message_id: Option<String>,
 }
 
 impl Command for SteerCommand {
@@ -6882,6 +7311,8 @@ pub struct FollowUpCommand {
 	/// Images attached to the message.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub images: Option<Vec<ImageContent>>,
+	#[serde(rename = "clientMessageId", default, skip_serializing_if = "Option::is_none")]
+	pub client_message_id: Option<String>,
 }
 
 impl Command for FollowUpCommand {
@@ -7065,6 +7496,103 @@ impl Command for OpenSessionCommand {
 	}
 }
 
+/// Read authoritative session activity.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GetActivityCommand {
+	#[serde(rename = "sessionId")]
+	pub session_id: String,
+}
+
+impl Command for GetActivityCommand {
+	const NAME: &'static str = "get_activity";
+	const TIMEOUT_MS: Option<u64> = None;
+	type Output = SessionActivitySnapshot;
+
+	fn decode(data: Option<Value>) -> Result<Self::Output, serde_json::Error> {
+		serde_json::from_value::<SessionActivitySnapshot>(data.unwrap_or_else(|| Value::Object(Map::new())))
+	}
+}
+
+/// Read an activity item from the specified generation.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GetActivityDetailCommand {
+	#[serde(rename = "sessionId")]
+	pub session_id: String,
+	pub generation: String,
+	pub kind: ActivityKind,
+	#[serde(rename = "activityId")]
+	pub activity_id: String,
+}
+
+impl Command for GetActivityDetailCommand {
+	const NAME: &'static str = "get_activity_detail";
+	const TIMEOUT_MS: Option<u64> = None;
+	type Output = SessionActivityDetail;
+
+	fn decode(data: Option<Value>) -> Result<Self::Output, serde_json::Error> {
+		serde_json::from_value::<SessionActivityDetail>(data.unwrap_or_else(|| Value::Object(Map::new())))
+	}
+}
+
+/// Read the persisted session recap.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GetSessionRecapCommand {
+	#[serde(rename = "sessionId")]
+	pub session_id: String,
+}
+
+impl Command for GetSessionRecapCommand {
+	const NAME: &'static str = "get_session_recap";
+	const TIMEOUT_MS: Option<u64> = None;
+	type Output = SessionRecapSnapshot;
+
+	fn decode(data: Option<Value>) -> Result<Self::Output, serde_json::Error> {
+		serde_json::from_value::<SessionRecapSnapshot>(data.unwrap_or_else(|| Value::Object(Map::new())))
+	}
+}
+
+/// Read session skill selection and catalog.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GetSessionSkillsCommand {
+	#[serde(rename = "sessionId")]
+	pub session_id: String,
+	#[serde(rename = "journalSessionId")]
+	pub journal_session_id: String,
+}
+
+impl Command for GetSessionSkillsCommand {
+	const NAME: &'static str = "get_session_skills";
+	const TIMEOUT_MS: Option<u64> = None;
+	type Output = SessionSkillsCatalogResult;
+
+	fn decode(data: Option<Value>) -> Result<Self::Output, serde_json::Error> {
+		serde_json::from_value::<SessionSkillsCatalogResult>(data.unwrap_or_else(|| Value::Object(Map::new())))
+	}
+}
+
+/// Apply a revision-guarded session skill selection.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SetSessionSkillsCommand {
+	#[serde(rename = "sessionId")]
+	pub session_id: String,
+	#[serde(rename = "journalSessionId")]
+	pub journal_session_id: String,
+	#[serde(rename = "expectedRevision")]
+	pub expected_revision: String,
+	#[serde(rename = "skillIds")]
+	pub skill_ids: Vec<String>,
+}
+
+impl Command for SetSessionSkillsCommand {
+	const NAME: &'static str = "set_session_skills";
+	const TIMEOUT_MS: Option<u64> = None;
+	type Output = SessionSkillsState;
+
+	fn decode(data: Option<Value>) -> Result<Self::Output, serde_json::Error> {
+		serde_json::from_value::<SessionSkillsState>(data.unwrap_or_else(|| Value::Object(Map::new())))
+	}
+}
+
 /// Snapshot the session state.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct GetStateCommand {}
@@ -7208,6 +7736,23 @@ impl Command for SetTodosCommand {
 	}
 }
 
+/// Restrict the session to the named active tools.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SetActiveToolsCommand {
+	#[serde(rename = "toolNames")]
+	pub tool_names: Vec<String>,
+}
+
+impl Command for SetActiveToolsCommand {
+	const NAME: &'static str = "set_active_tools";
+	const TIMEOUT_MS: Option<u64> = None;
+	type Output = Vec<String>;
+
+	fn decode(data: Option<Value>) -> Result<Self::Output, serde_json::Error> {
+		serde_json::from_value::<SetActiveToolsResult>(data.unwrap_or_else(|| Value::Object(Map::new()))).map(|result| result.tool_names)
+	}
+}
+
 /// Replace the host-owned tools the server may call back into.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SetHostToolsCommand {
@@ -7221,6 +7766,29 @@ impl Command for SetHostToolsCommand {
 
 	fn decode(data: Option<Value>) -> Result<Self::Output, serde_json::Error> {
 		serde_json::from_value::<SetHostToolsResult>(data.unwrap_or_else(|| Value::Object(Map::new()))).map(|result| result.tool_names)
+	}
+}
+
+/// Complete a running host background job (see `HostToolResult.background`); its text reaches the owning agent as an async result.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HostJobSettleCommand {
+	#[serde(rename = "jobId")]
+	pub job_id: String,
+	/// Result delivered to the owning agent; the failure reason when `isError` is true.
+	pub text: String,
+	/// Settle the job as failed.
+	#[serde(rename = "isError", default, skip_serializing_if = "Option::is_none")]
+	pub is_error: Option<bool>,
+}
+
+impl Command for HostJobSettleCommand {
+	const NAME: &'static str = "host_job_settle";
+	const TIMEOUT_MS: Option<u64> = None;
+	type Output = ();
+
+	fn decode(data: Option<Value>) -> Result<Self::Output, serde_json::Error> {
+		let _ = data;
+		Ok(())
 	}
 }
 

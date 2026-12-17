@@ -36,6 +36,17 @@ export interface ImageContent {
 	providerFile?: Record<string, unknown>;
 }
 
+/** Inline image; also the shape hosts send with prompts. */
+export interface BranchImageContent {
+	type: "image";
+	/** Base64-encoded image bytes. */
+	data: string;
+	mimeType: string;
+	detail?: "auto" | "low" | "high" | "original";
+	url?: string;
+	providerFile?: Record<string, unknown>;
+}
+
 /** Inline audio attachment carried in user or tool-result messages. */
 export interface AudioContent {
 	type: "audio";
@@ -424,6 +435,99 @@ export type AgentSource = "bundled" | "user" | "project";
 
 export type SubagentStatus = "pending" | "running" | "completed" | "failed" | "aborted";
 
+export type ActivityKind = "job" | "agent" | "service";
+
+export type ActivityStatus = "pending" | "running" | "completed" | "failed" | "cancelled" | "starting" | "ready" | "restarting" | "stopping" | "exited" | "aborted";
+
+export interface ActivityItem {
+	id: string;
+	kind: ActivityKind;
+	label: string;
+	status: ActivityStatus;
+	startedAt: number;
+	detailAvailable: boolean;
+	endedAt?: number;
+	toolCallId?: string;
+	exitCode?: number;
+	queued?: boolean;
+}
+
+export interface ActivitySourceState {
+	available: boolean;
+	error?: string;
+}
+
+export interface ActivitySources {
+	jobs: ActivitySourceState;
+	agents: ActivitySourceState;
+	services: ActivitySourceState;
+}
+
+export interface SessionActivitySnapshot {
+	sessionId: string;
+	generation: string;
+	observedAt: number;
+	items: ActivityItem[];
+	sources: ActivitySources;
+}
+
+export interface SessionActivityDetail {
+	sessionId: string;
+	generation: string;
+	kind: ActivityKind;
+	activityId: string;
+	text: string;
+	truncated: boolean;
+	observedAt: number;
+}
+
+export interface SessionRecap {
+	id: number;
+	text: string;
+	createdAt: number;
+	sourceLeafId: string | null;
+	stale: boolean | null;
+}
+
+export interface SessionRecapSnapshot {
+	sessionId: string;
+	enabled: boolean;
+	idleSeconds: number;
+	generating: boolean;
+	recap: SessionRecap | null;
+	error?: string;
+}
+
+export interface SessionSkillDescriptor {
+	id: string;
+	name: string;
+	hash: string;
+}
+
+export interface SessionSkillCatalogEntry {
+	id: string;
+	name: string;
+	description: string;
+	status: "available" | "changed" | "missing";
+}
+
+export interface SessionSkillsState {
+	sessionId: string;
+	journalSessionId: string;
+	revision: string;
+	selected: SessionSkillDescriptor[];
+	activeRevision: string;
+	active: SessionSkillDescriptor[];
+	pending: boolean;
+	applying: boolean;
+	error?: string;
+}
+
+export interface SessionSkillsCatalogResult {
+	state: SessionSkillsState;
+	catalog: SessionSkillCatalogEntry[];
+}
+
 export interface TodoItem {
 	content: string;
 	status: TodoStatus;
@@ -570,6 +674,8 @@ export interface SessionState {
 	/** Texts that, submitted alone, are omp's continue shortcut: clients send `resume` instead of a prompt. Absent from hosts that predate it, where they are `.` and `c`. */
 	continueShortcuts?: string[];
 	sessionFile?: string;
+	/** Runtime working directory; differs from the session header's cwd when that directory is missing. */
+	cwd?: string;
 	sessionName?: string;
 	autoCompactionEnabled?: boolean;
 	fastModeEnabled?: boolean;
@@ -613,6 +719,7 @@ export interface SessionState {
 	goal?: GoalModeState | null;
 	/** Loop mode; null when off. `/loop` switches it. */
 	loop?: LoopState | null;
+	sessionSkills?: SessionSkillsState;
 }
 
 export interface PublishedShellJob {
@@ -787,10 +894,12 @@ export interface AbortAndRestoreQueueResult {
 export interface BranchMessage {
 	entryId: string;
 	text: string;
+	imageCount: number;
 }
 
 export interface BranchResult {
 	text: string;
+	images: BranchImageContent[];
 	cancelled: boolean;
 }
 
@@ -895,6 +1004,9 @@ export interface SubagentSnapshot {
 	task?: string;
 	assignment?: string;
 	sessionFile?: string;
+	parentSessionId?: string;
+	sessionId?: string;
+	startedAt?: number;
 	/** Raw `AgentProgress` record. */
 	progress?: Record<string, unknown>;
 	parentToolCallId?: string;
@@ -1174,6 +1286,11 @@ export interface ModelChangedEvent {
 	type: "model_changed";
 }
 
+export interface SessionSkillsUpdatedEvent {
+	type: "session_skills_updated";
+	sessionSkills: SessionSkillsState;
+}
+
 export interface ConfigWarningsChangedEvent {
 	type: "config_warnings_changed";
 }
@@ -1260,7 +1377,7 @@ export interface QueueUpdateEvent {
 }
 
 /** A session event, discriminated by `type`; `set_event_filter` selects which are sent. */
-export type RpcAgentEvent = AgentStartEvent | AgentEndEvent | TurnStartEvent | TurnEndEvent | MessageStartEvent | MessageUpdateEvent | MessageEndEvent | ToolExecutionStartEvent | ToolExecutionUpdateEvent | ToolStreamUpdateEvent | ToolExecutionEndEvent | AutoCompactionStartEvent | AutoCompactionEndEvent | ManualCompactionStartEvent | ManualCompactionEndEvent | AutoRetryStartEvent | AutoRetryEndEvent | CacheWarmingStartEvent | CacheWarmingEndEvent | RetryFallbackAppliedEvent | RetryFallbackSucceededEvent | ModelChangedEvent | ConfigWarningsChangedEvent | AdvisorCostChangedEvent | AdvisorYieldedEvent | AdvisorCatchupStartEvent | AdvisorCatchupEndEvent | TtsrTriggeredEvent | TodoReminderEvent | TodoAutoClearEvent | TodoUpdatedEvent | IrcMessageEvent | NoticeEvent | ThinkingLevelChangedEvent | GoalUpdatedEvent | QueueUpdateEvent;
+export type RpcAgentEvent = AgentStartEvent | AgentEndEvent | TurnStartEvent | TurnEndEvent | MessageStartEvent | MessageUpdateEvent | MessageEndEvent | ToolExecutionStartEvent | ToolExecutionUpdateEvent | ToolStreamUpdateEvent | ToolExecutionEndEvent | AutoCompactionStartEvent | AutoCompactionEndEvent | ManualCompactionStartEvent | ManualCompactionEndEvent | AutoRetryStartEvent | AutoRetryEndEvent | CacheWarmingStartEvent | CacheWarmingEndEvent | RetryFallbackAppliedEvent | RetryFallbackSucceededEvent | ModelChangedEvent | SessionSkillsUpdatedEvent | ConfigWarningsChangedEvent | AdvisorCostChangedEvent | AdvisorYieldedEvent | AdvisorCatchupStartEvent | AdvisorCatchupEndEvent | TtsrTriggeredEvent | TodoReminderEvent | TodoAutoClearEvent | TodoUpdatedEvent | IrcMessageEvent | NoticeEvent | ThinkingLevelChangedEvent | GoalUpdatedEvent | QueueUpdateEvent;
 
 /** First frame after startup; transport fields are absent on servers without protocol v2. */
 export interface ReadyEvent {
@@ -1327,6 +1444,8 @@ export interface SubagentLifecyclePayload {
 	description?: string;
 	sessionFile?: string;
 	parentToolCallId?: string;
+	parentSessionId?: string;
+	sessionId?: string;
 	/** The subagent runs as a detached background job. */
 	detached?: boolean;
 }
@@ -1709,12 +1828,28 @@ export interface HostToolUpdate {
 	partialResult: HostToolResultPayload;
 }
 
+/** Background job a successful host tool result starts for the calling agent. */
+export interface HostToolBackground {
+	/** Job id; a call naming an already registered job fails. */
+	jobId: string;
+	/** Job label shown in job listings and activity. */
+	label: string;
+}
+
 /** Completes a pending host tool call; `isError` surfaces the content as a tool error. */
 export interface HostToolResult {
 	type: "host_tool_result";
 	id: string;
 	result: HostToolResultPayload;
 	isError?: boolean;
+	/** Register a `host` background job owned by the calling agent; the call resolves with `result` at once and `host_job_settle` completes the job. Ignored with `isError`. */
+	background?: HostToolBackground;
+}
+
+/** A host background job was cancelled by the agent's job tools, or a session switch, reset or shutdown, or could not be registered; a later `host_job_settle` for it fails. */
+export interface HostJobCancelEvent {
+	type: "host_job_cancel";
+	jobId: string;
 }
 
 export type HostUriOperation = "read" | "write";
@@ -1788,7 +1923,7 @@ export interface HostUriSchemeDefinition {
 }
 
 /** Unsolicited outbound frame (everything except responses and host tool/URI requests), discriminated by `type`. */
-export type RpcNotification = ReadyEvent | PromptResultEvent | SessionSettledEvent | ExtensionError | ExtensionUiRequest | AvailableCommandsUpdateEvent | SubagentLifecycleEvent | SubagentProgressEvent | SubagentEvent | LivePhaseEvent | LiveLevelsEvent | LiveTranscriptEvent | LiveEndEvent | DictationStateEvent | DictationTranscriptEvent | DictationLevelsEvent | DictationEndEvent | BtwDeltaEvent | BtwRecordEvent | CommandOutputEvent | SessionInfoUpdateEvent | ConfigUpdateEvent | LoopUpdatedEvent | RpcFrameErrorEvent | RpcAgentEvent;
+export type RpcNotification = ReadyEvent | PromptResultEvent | SessionSettledEvent | ExtensionError | ExtensionUiRequest | AvailableCommandsUpdateEvent | SubagentLifecycleEvent | SubagentProgressEvent | SubagentEvent | LivePhaseEvent | LiveLevelsEvent | LiveTranscriptEvent | LiveEndEvent | DictationStateEvent | DictationTranscriptEvent | DictationLevelsEvent | DictationEndEvent | BtwDeltaEvent | BtwRecordEvent | CommandOutputEvent | SessionInfoUpdateEvent | ConfigUpdateEvent | LoopUpdatedEvent | RpcFrameErrorEvent | HostJobCancelEvent | RpcAgentEvent;
 
 /** Any frame the server writes to stdout (after reassembling `rpc_chunk` sequences), discriminated by `type`. */
 export type RpcServerFrame = RpcResponse | RpcHostRequest | RpcNotification;
@@ -1805,6 +1940,7 @@ export interface PromptParams {
 	message: string;
 	/** Images attached to the message. */
 	images?: ImageContent[];
+	clientMessageId?: string;
 	streamingBehavior?: StreamingBehavior;
 }
 
@@ -1812,12 +1948,14 @@ export interface SteerParams {
 	message: string;
 	/** Images attached to the message. */
 	images?: ImageContent[];
+	clientMessageId?: string;
 }
 
 export interface FollowUpParams {
 	message: string;
 	/** Images attached to the message. */
 	images?: ImageContent[];
+	clientMessageId?: string;
 }
 
 export interface RemoveQueuedMessageParams {
@@ -1853,6 +1991,33 @@ export interface OpenSessionParams {
 	sessionId?: string;
 	provider?: string;
 	modelId?: string;
+}
+
+export interface GetActivityParams {
+	sessionId: string;
+}
+
+export interface GetActivityDetailParams {
+	sessionId: string;
+	generation: string;
+	kind: ActivityKind;
+	activityId: string;
+}
+
+export interface GetSessionRecapParams {
+	sessionId: string;
+}
+
+export interface GetSessionSkillsParams {
+	sessionId: string;
+	journalSessionId: string;
+}
+
+export interface SetSessionSkillsParams {
+	sessionId: string;
+	journalSessionId: string;
+	expectedRevision: string;
+	skillIds: string[];
 }
 
 export interface SetFastModeParams {
@@ -1897,12 +2062,28 @@ export interface SetTodosResult {
 	todoPhases: TodoPhase[];
 }
 
+export interface SetActiveToolsParams {
+	toolNames: string[];
+}
+
+export interface SetActiveToolsResult {
+	toolNames: string[];
+}
+
 export interface SetHostToolsParams {
 	tools: HostToolDefinition[];
 }
 
 export interface SetHostToolsResult {
 	toolNames: string[];
+}
+
+export interface HostJobSettleParams {
+	jobId: string;
+	/** Result delivered to the owning agent; the failure reason when `isError` is true. */
+	text: string;
+	/** Settle the job as failed. */
+	isError?: boolean;
 }
 
 export interface SetHostUriSchemesParams {
@@ -2212,6 +2393,11 @@ export interface RpcWireCommands {
 	new_session: { params: NewSessionParams; result: CancellationResult };
 	clear_context: { params: undefined; result: ClearContextResult };
 	open_session: { params: OpenSessionParams; result: OpenSessionResult };
+	get_activity: { params: GetActivityParams; result: SessionActivitySnapshot };
+	get_activity_detail: { params: GetActivityDetailParams; result: SessionActivityDetail };
+	get_session_recap: { params: GetSessionRecapParams; result: SessionRecapSnapshot };
+	get_session_skills: { params: GetSessionSkillsParams; result: SessionSkillsCatalogResult };
+	set_session_skills: { params: SetSessionSkillsParams; result: SessionSkillsState };
 	get_state: { params: undefined; result: SessionState };
 	set_fast_mode: { params: SetFastModeParams; result: FastModeResult };
 	set_slow_mode: { params: SetSlowModeParams; result: SetSlowModeResult };
@@ -2221,7 +2407,9 @@ export interface RpcWireCommands {
 	get_entries: { params: GetEntriesParams; result: SessionEntries };
 	get_tree: { params: undefined; result: SessionTree };
 	set_todos: { params: SetTodosParams; result: SetTodosResult };
+	set_active_tools: { params: SetActiveToolsParams; result: SetActiveToolsResult };
 	set_host_tools: { params: SetHostToolsParams; result: SetHostToolsResult };
+	host_job_settle: { params: HostJobSettleParams; result: undefined };
 	set_host_uri_schemes: { params: SetHostUriSchemesParams; result: SetHostUriSchemesResult };
 	set_subagent_subscription: { params: SetSubagentSubscriptionParams; result: SetSubagentSubscriptionResult };
 	set_event_filter: { params: SetEventFilterParams; result: SetEventFilterResult };

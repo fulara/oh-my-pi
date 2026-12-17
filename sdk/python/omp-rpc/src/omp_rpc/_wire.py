@@ -10,6 +10,7 @@ from typing import Callable, Final, Literal, Mapping, NotRequired, Sequence, Typ
 from ._extension_ui import ExtensionUiRequestMixin
 from ._wire_runtime import (
     array,
+    at_least,
     decode_bool,
     decode_float,
     decode_int,
@@ -129,6 +130,16 @@ _SUBAGENT_STATUS_VALUES: Final[frozenset[str]] = frozenset({"pending", "running"
 _decode_subagent_status = cast("Decoder[SubagentStatus]", literal(_SUBAGENT_STATUS_VALUES))
 
 
+ActivityKind: TypeAlias = Literal["job", "agent", "service"]
+_ACTIVITY_KIND_VALUES: Final[frozenset[str]] = frozenset({"job", "agent", "service"})
+_decode_activity_kind = cast("Decoder[ActivityKind]", literal(_ACTIVITY_KIND_VALUES))
+
+
+ActivityStatus: TypeAlias = Literal["pending", "running", "completed", "failed", "cancelled", "starting", "ready", "restarting", "stopping", "exited", "aborted"]
+_ACTIVITY_STATUS_VALUES: Final[frozenset[str]] = frozenset({"pending", "running", "completed", "failed", "cancelled", "starting", "ready", "restarting", "stopping", "exited", "aborted"})
+_decode_activity_status = cast("Decoder[ActivityStatus]", literal(_ACTIVITY_STATUS_VALUES))
+
+
 SlowModeScope: TypeAlias = Literal["session", "global"]
 """Where `/slow` lives: persisted config shared by every session, or this session's flex tier."""
 _SLOW_MODE_SCOPE_VALUES: Final[frozenset[str]] = frozenset({"session", "global"})
@@ -233,6 +244,17 @@ class RedactedThinkingContent(TypedDict):
 
 
 class ImageContent(TypedDict):
+    """Inline image; also the shape hosts send with prompts."""
+    type: Literal["image"]
+    data: str
+    """Base64-encoded image bytes."""
+    mimeType: str
+    detail: NotRequired[Literal["auto", "low", "high", "original"]]
+    url: NotRequired[str]
+    providerFile: NotRequired[JsonObject]
+
+
+class BranchImageContent(TypedDict):
     """Inline image; also the shape hosts send with prompts."""
     type: Literal["image"]
     data: str
@@ -584,6 +606,106 @@ class ModelInfo:
 
 
 @dataclass(slots=True, frozen=True, kw_only=True)
+class ActivityItem:
+    id: str
+    kind: ActivityKind
+    label: str
+    status: ActivityStatus
+    started_at: float
+    detail_available: bool
+    ended_at: float | None = None
+    tool_call_id: str | None = None
+    exit_code: int | None = None
+    queued: bool | None = None
+
+
+@dataclass(slots=True, frozen=True, kw_only=True)
+class ActivitySourceState:
+    available: bool
+    error: str | None = None
+
+
+@dataclass(slots=True, frozen=True, kw_only=True)
+class ActivitySources:
+    jobs: ActivitySourceState
+    agents: ActivitySourceState
+    services: ActivitySourceState
+
+
+@dataclass(slots=True, frozen=True, kw_only=True)
+class SessionActivitySnapshot:
+    session_id: str
+    generation: str
+    observed_at: float
+    items: tuple[ActivityItem, ...]
+    sources: ActivitySources
+
+
+@dataclass(slots=True, frozen=True, kw_only=True)
+class SessionActivityDetail:
+    session_id: str
+    generation: str
+    kind: ActivityKind
+    activity_id: str
+    text: str
+    truncated: bool
+    observed_at: float
+
+
+@dataclass(slots=True, frozen=True, kw_only=True)
+class SessionRecap:
+    id: int
+    text: str
+    created_at: float
+    source_leaf_id: str | None
+    stale: bool | None
+
+
+@dataclass(slots=True, frozen=True, kw_only=True)
+class SessionRecapSnapshot:
+    session_id: str
+    enabled: bool
+    idle_seconds: float
+    generating: bool
+    recap: SessionRecap | None
+    error: str | None = None
+
+
+@dataclass(slots=True, frozen=True, kw_only=True)
+class SessionSkillDescriptor:
+    id: str
+    name: str
+    hash: str
+
+
+@dataclass(slots=True, frozen=True, kw_only=True)
+class SessionSkillCatalogEntry:
+    id: str
+    name: str
+    description: str
+    status: Literal["available", "changed", "missing"]
+
+
+@dataclass(slots=True, frozen=True, kw_only=True)
+class SessionSkillsState:
+    session_id: str
+    journal_session_id: str
+    revision: str
+    selected: tuple[SessionSkillDescriptor, ...]
+    active_revision: str
+    active: tuple[SessionSkillDescriptor, ...]
+    pending: bool
+    applying: bool
+    error: str | None = None
+
+
+@dataclass(slots=True, frozen=True, kw_only=True)
+class SessionSkillsCatalogResult:
+    state: SessionSkillsState
+    catalog: tuple[SessionSkillCatalogEntry, ...]
+
+
+@dataclass(slots=True, frozen=True, kw_only=True)
 class TodoItem:
     content: str
     status: TodoStatus
@@ -734,6 +856,8 @@ class SessionState:
     continue_shortcuts: tuple[str, ...] | None = None
     """Texts that, submitted alone, are omp's continue shortcut: clients send `resume` instead of a prompt. Absent from hosts that predate it, where they are `.` and `c`."""
     session_file: str | None = None
+    cwd: str | None = None
+    """Runtime working directory; differs from the session header's cwd when that directory is missing."""
     session_name: str | None = None
     auto_compaction_enabled: bool = False
     fast_mode_enabled: bool = False
@@ -777,6 +901,7 @@ class SessionState:
     """Current goal mode; null when the session has no goal."""
     loop: LoopState | None = None
     """Loop mode; null when off. `/loop` switches it."""
+    session_skills: SessionSkillsState | None = None
 
 
 @dataclass(slots=True, frozen=True, kw_only=True)
@@ -969,11 +1094,13 @@ class AbortAndRestoreQueueResult:
 class BranchMessage:
     entry_id: str
     text: str
+    image_count: int
 
 
 @dataclass(slots=True, frozen=True, kw_only=True)
 class BranchResult:
     text: str
+    images: tuple[BranchImageContent, ...]
     cancelled: bool
 
 
@@ -1090,6 +1217,9 @@ class SubagentSnapshot:
     task: str | None = None
     assignment: str | None = None
     session_file: str | None = None
+    parent_session_id: str | None = None
+    session_id: str | None = None
+    started_at: int | None = None
     progress: JsonObject | None = None
     """Raw `AgentProgress` record."""
     parent_tool_call_id: str | None = None
@@ -1386,6 +1516,12 @@ class ModelChangedEvent:
 
 
 @dataclass(slots=True, frozen=True, kw_only=True)
+class SessionSkillsUpdatedEvent:
+    type: Literal["session_skills_updated"] = "session_skills_updated"
+    session_skills: SessionSkillsState
+
+
+@dataclass(slots=True, frozen=True, kw_only=True)
 class ConfigWarningsChangedEvent:
     type: Literal["config_warnings_changed"] = "config_warnings_changed"
 
@@ -1552,6 +1688,8 @@ class SubagentLifecyclePayload:
     description: str | None = None
     session_file: str | None = None
     parent_tool_call_id: str | None = None
+    parent_session_id: str | None = None
+    session_id: str | None = None
     detached: bool | None = None
     """The subagent runs as a detached background job."""
 
@@ -1933,6 +2071,13 @@ class AskAnswer:
 
 
 @dataclass(slots=True, frozen=True, kw_only=True)
+class HostJobCancelEvent:
+    """A host background job was cancelled by the agent's job tools, or a session switch, reset or shutdown, or could not be registered; a later `host_job_settle` for it fails."""
+    type: Literal["host_job_cancel"] = "host_job_cancel"
+    job_id: str
+
+
+@dataclass(slots=True, frozen=True, kw_only=True)
 class HostToolDefinition:
     name: str
     description: str
@@ -2006,11 +2151,11 @@ UsageLimitState: TypeAlias = UsageLimitLowPriority | UsageLimitWrapUp
 """Provider-neutral state of an account past its usage limit, discriminated by `stage`."""
 
 
-RpcAgentEvent: TypeAlias = AgentStartEvent | AgentEndEvent | TurnStartEvent | TurnEndEvent | MessageStartEvent | MessageUpdateEvent | MessageEndEvent | ToolExecutionStartEvent | ToolExecutionUpdateEvent | ToolStreamUpdateEvent | ToolExecutionEndEvent | AutoCompactionStartEvent | AutoCompactionEndEvent | ManualCompactionStartEvent | ManualCompactionEndEvent | AutoRetryStartEvent | AutoRetryEndEvent | CacheWarmingStartEvent | CacheWarmingEndEvent | RetryFallbackAppliedEvent | RetryFallbackSucceededEvent | ModelChangedEvent | ConfigWarningsChangedEvent | AdvisorCostChangedEvent | AdvisorYieldedEvent | AdvisorCatchupStartEvent | AdvisorCatchupEndEvent | TtsrTriggeredEvent | TodoReminderEvent | TodoAutoClearEvent | TodoUpdatedEvent | IrcMessageEvent | NoticeEvent | ThinkingLevelChangedEvent | GoalUpdatedEvent | QueueUpdateEvent
+RpcAgentEvent: TypeAlias = AgentStartEvent | AgentEndEvent | TurnStartEvent | TurnEndEvent | MessageStartEvent | MessageUpdateEvent | MessageEndEvent | ToolExecutionStartEvent | ToolExecutionUpdateEvent | ToolStreamUpdateEvent | ToolExecutionEndEvent | AutoCompactionStartEvent | AutoCompactionEndEvent | ManualCompactionStartEvent | ManualCompactionEndEvent | AutoRetryStartEvent | AutoRetryEndEvent | CacheWarmingStartEvent | CacheWarmingEndEvent | RetryFallbackAppliedEvent | RetryFallbackSucceededEvent | ModelChangedEvent | SessionSkillsUpdatedEvent | ConfigWarningsChangedEvent | AdvisorCostChangedEvent | AdvisorYieldedEvent | AdvisorCatchupStartEvent | AdvisorCatchupEndEvent | TtsrTriggeredEvent | TodoReminderEvent | TodoAutoClearEvent | TodoUpdatedEvent | IrcMessageEvent | NoticeEvent | ThinkingLevelChangedEvent | GoalUpdatedEvent | QueueUpdateEvent
 """A session event, discriminated by `type`; `set_event_filter` selects which are sent."""
 
 
-RpcNotification: TypeAlias = ReadyEvent | PromptResultEvent | SessionSettledEvent | ExtensionError | ExtensionUiRequest | AvailableCommandsUpdateEvent | SubagentLifecycleEvent | SubagentProgressEvent | SubagentEvent | LivePhaseEvent | LiveLevelsEvent | LiveTranscriptEvent | LiveEndEvent | DictationStateEvent | DictationTranscriptEvent | DictationLevelsEvent | DictationEndEvent | BtwDeltaEvent | BtwRecordEvent | CommandOutputEvent | SessionInfoUpdateEvent | ConfigUpdateEvent | LoopUpdatedEvent | RpcFrameErrorEvent | RpcAgentEvent | UnknownNotification
+RpcNotification: TypeAlias = ReadyEvent | PromptResultEvent | SessionSettledEvent | ExtensionError | ExtensionUiRequest | AvailableCommandsUpdateEvent | SubagentLifecycleEvent | SubagentProgressEvent | SubagentEvent | LivePhaseEvent | LiveLevelsEvent | LiveTranscriptEvent | LiveEndEvent | DictationStateEvent | DictationTranscriptEvent | DictationLevelsEvent | DictationEndEvent | BtwDeltaEvent | BtwRecordEvent | CommandOutputEvent | SessionInfoUpdateEvent | ConfigUpdateEvent | LoopUpdatedEvent | RpcFrameErrorEvent | HostJobCancelEvent | RpcAgentEvent | UnknownNotification
 """Unsolicited outbound frame (everything except responses and host tool/URI requests), discriminated by `type`."""
 
 
@@ -2032,6 +2177,10 @@ parse_redacted_thinking_content = cast("Decoder[RedactedThinkingContent]", open_
 
 parse_image_content = cast("Decoder[ImageContent]", open_record("type", frozenset({"image"})))
 """Decodes a `ImageContent` open record: checks the discriminator and keeps every key."""
+
+
+parse_branch_image_content = cast("Decoder[BranchImageContent]", open_record("type", frozenset({"image"}), {"data": decode_str, "mimeType": decode_str}))
+"""Decodes a `BranchImageContent` open record: checks the discriminator and required input fields and keeps every key."""
 
 
 parse_audio_content = cast("Decoder[AudioContent]", open_record("type", frozenset({"audio"})))
@@ -2231,6 +2380,128 @@ def parse_model_info(value: object, path: str = "ModelInfo") -> ModelInfo:
     )
 
 
+def parse_activity_item(value: object, path: str = "ActivityItem") -> ActivityItem:
+    payload = expect_object(value, path)
+    return ActivityItem(
+        id=required(payload, "id", decode_str, path),
+        kind=required(payload, "kind", _decode_activity_kind, path),
+        label=required(payload, "label", decode_str, path),
+        status=required(payload, "status", _decode_activity_status, path),
+        started_at=required(payload, "startedAt", decode_float, path),
+        detail_available=required(payload, "detailAvailable", decode_bool, path),
+        ended_at=optional(payload, "endedAt", decode_float, path),
+        tool_call_id=optional(payload, "toolCallId", decode_str, path),
+        exit_code=optional(payload, "exitCode", decode_int, path),
+        queued=optional(payload, "queued", decode_bool, path),
+    )
+
+
+def parse_activity_source_state(value: object, path: str = "ActivitySourceState") -> ActivitySourceState:
+    payload = expect_object(value, path)
+    return ActivitySourceState(
+        available=required(payload, "available", decode_bool, path),
+        error=optional(payload, "error", decode_str, path),
+    )
+
+
+def parse_activity_sources(value: object, path: str = "ActivitySources") -> ActivitySources:
+    payload = expect_object(value, path)
+    return ActivitySources(
+        jobs=required(payload, "jobs", parse_activity_source_state, path),
+        agents=required(payload, "agents", parse_activity_source_state, path),
+        services=required(payload, "services", parse_activity_source_state, path),
+    )
+
+
+def parse_session_activity_snapshot(value: object, path: str = "SessionActivitySnapshot") -> SessionActivitySnapshot:
+    payload = expect_object(value, path)
+    return SessionActivitySnapshot(
+        session_id=required(payload, "sessionId", decode_str, path),
+        generation=required(payload, "generation", decode_str, path),
+        observed_at=required(payload, "observedAt", decode_float, path),
+        items=required(payload, "items", array(parse_activity_item), path),
+        sources=required(payload, "sources", parse_activity_sources, path),
+    )
+
+
+def parse_session_activity_detail(value: object, path: str = "SessionActivityDetail") -> SessionActivityDetail:
+    payload = expect_object(value, path)
+    return SessionActivityDetail(
+        session_id=required(payload, "sessionId", decode_str, path),
+        generation=required(payload, "generation", decode_str, path),
+        kind=required(payload, "kind", _decode_activity_kind, path),
+        activity_id=required(payload, "activityId", decode_str, path),
+        text=required(payload, "text", decode_str, path),
+        truncated=required(payload, "truncated", decode_bool, path),
+        observed_at=required(payload, "observedAt", decode_float, path),
+    )
+
+
+def parse_session_recap(value: object, path: str = "SessionRecap") -> SessionRecap:
+    payload = expect_object(value, path)
+    return SessionRecap(
+        id=required(payload, "id", decode_int, path),
+        text=required(payload, "text", decode_str, path),
+        created_at=required(payload, "createdAt", decode_float, path),
+        source_leaf_id=required(payload, "sourceLeafId", nullable(decode_str), path),
+        stale=required(payload, "stale", nullable(decode_bool), path),
+    )
+
+
+def parse_session_recap_snapshot(value: object, path: str = "SessionRecapSnapshot") -> SessionRecapSnapshot:
+    payload = expect_object(value, path)
+    return SessionRecapSnapshot(
+        session_id=required(payload, "sessionId", decode_str, path),
+        enabled=required(payload, "enabled", decode_bool, path),
+        idle_seconds=required(payload, "idleSeconds", decode_float, path),
+        generating=required(payload, "generating", decode_bool, path),
+        recap=required(payload, "recap", nullable(parse_session_recap), path),
+        error=optional(payload, "error", decode_str, path),
+    )
+
+
+def parse_session_skill_descriptor(value: object, path: str = "SessionSkillDescriptor") -> SessionSkillDescriptor:
+    payload = expect_object(value, path)
+    return SessionSkillDescriptor(
+        id=required(payload, "id", decode_str, path),
+        name=required(payload, "name", decode_str, path),
+        hash=required(payload, "hash", decode_str, path),
+    )
+
+
+def parse_session_skill_catalog_entry(value: object, path: str = "SessionSkillCatalogEntry") -> SessionSkillCatalogEntry:
+    payload = expect_object(value, path)
+    return SessionSkillCatalogEntry(
+        id=required(payload, "id", decode_str, path),
+        name=required(payload, "name", decode_str, path),
+        description=required(payload, "description", decode_str, path),
+        status=required(payload, "status", cast('Decoder[Literal["available", "changed", "missing"]]', literal(frozenset({"available", "changed", "missing"}))), path),
+    )
+
+
+def parse_session_skills_state(value: object, path: str = "SessionSkillsState") -> SessionSkillsState:
+    payload = expect_object(value, path)
+    return SessionSkillsState(
+        session_id=required(payload, "sessionId", decode_str, path),
+        journal_session_id=required(payload, "journalSessionId", decode_str, path),
+        revision=required(payload, "revision", decode_str, path),
+        selected=required(payload, "selected", array(parse_session_skill_descriptor), path),
+        active_revision=required(payload, "activeRevision", decode_str, path),
+        active=required(payload, "active", array(parse_session_skill_descriptor), path),
+        pending=required(payload, "pending", decode_bool, path),
+        applying=required(payload, "applying", decode_bool, path),
+        error=optional(payload, "error", decode_str, path),
+    )
+
+
+def parse_session_skills_catalog_result(value: object, path: str = "SessionSkillsCatalogResult") -> SessionSkillsCatalogResult:
+    payload = expect_object(value, path)
+    return SessionSkillsCatalogResult(
+        state=required(payload, "state", parse_session_skills_state, path),
+        catalog=required(payload, "catalog", array(parse_session_skill_catalog_entry), path),
+    )
+
+
 def parse_todo_item(value: object, path: str = "TodoItem") -> TodoItem:
     payload = expect_object(value, path)
     return TodoItem(
@@ -2394,6 +2665,7 @@ def parse_session_state(value: object, path: str = "SessionState") -> SessionSta
         interrupt_mode=defaulted(payload, "interruptMode", _decode_interrupt_mode, path, "immediate"),
         continue_shortcuts=optional(payload, "continueShortcuts", array(decode_str), path),
         session_file=optional(payload, "sessionFile", decode_str, path),
+        cwd=optional(payload, "cwd", decode_str, path),
         session_name=optional(payload, "sessionName", decode_str, path),
         auto_compaction_enabled=defaulted(payload, "autoCompactionEnabled", decode_bool, path, False),
         fast_mode_enabled=defaulted(payload, "fastModeEnabled", decode_bool, path, False),
@@ -2421,6 +2693,7 @@ def parse_session_state(value: object, path: str = "SessionState") -> SessionSta
         context_usage=optional(payload, "contextUsage", parse_context_usage, path),
         goal=defaulted(payload, "goal", nullable(parse_goal_mode_state), path, None),
         loop=defaulted(payload, "loop", nullable(parse_loop_state), path, None),
+        session_skills=optional(payload, "sessionSkills", parse_session_skills_state, path),
     )
 
 
@@ -2615,6 +2888,7 @@ def parse_branch_message(value: object, path: str = "BranchMessage") -> BranchMe
     return BranchMessage(
         entry_id=required(payload, "entryId", decode_str, path),
         text=required(payload, "text", decode_str, path),
+        image_count=required(payload, "imageCount", at_least(decode_int, 0), path),
     )
 
 
@@ -2622,6 +2896,7 @@ def parse_branch_result(value: object, path: str = "BranchResult") -> BranchResu
     payload = expect_object(value, path)
     return BranchResult(
         text=required(payload, "text", decode_str, path),
+        images=required(payload, "images", array(parse_branch_image_content), path),
         cancelled=required(payload, "cancelled", decode_bool, path),
     )
 
@@ -2752,6 +3027,9 @@ def parse_subagent_snapshot(value: object, path: str = "SubagentSnapshot") -> Su
         task=optional(payload, "task", decode_str, path),
         assignment=optional(payload, "assignment", decode_str, path),
         session_file=optional(payload, "sessionFile", decode_str, path),
+        parent_session_id=optional(payload, "parentSessionId", decode_str, path),
+        session_id=optional(payload, "sessionId", decode_str, path),
+        started_at=optional(payload, "startedAt", decode_int, path),
         progress=optional(payload, "progress", decode_json_object, path),
         parent_tool_call_id=optional(payload, "parentToolCallId", decode_str, path),
     )
@@ -3076,6 +3354,14 @@ def parse_model_changed_event(value: object, path: str = "ModelChangedEvent") ->
     )
 
 
+def parse_session_skills_updated_event(value: object, path: str = "SessionSkillsUpdatedEvent") -> SessionSkillsUpdatedEvent:
+    payload = expect_object(value, path)
+    required(payload, "type", cast('Decoder[Literal["session_skills_updated"]]', literal(frozenset({"session_skills_updated"}))), path)
+    return SessionSkillsUpdatedEvent(
+        session_skills=required(payload, "sessionSkills", parse_session_skills_state, path),
+    )
+
+
 def parse_config_warnings_changed_event(value: object, path: str = "ConfigWarningsChangedEvent") -> ConfigWarningsChangedEvent:
     payload = expect_object(value, path)
     required(payload, "type", cast('Decoder[Literal["config_warnings_changed"]]', literal(frozenset({"config_warnings_changed"}))), path)
@@ -3264,6 +3550,8 @@ def parse_subagent_lifecycle_payload(value: object, path: str = "SubagentLifecyc
         description=optional(payload, "description", decode_str, path),
         session_file=optional(payload, "sessionFile", decode_str, path),
         parent_tool_call_id=optional(payload, "parentToolCallId", decode_str, path),
+        parent_session_id=optional(payload, "parentSessionId", decode_str, path),
+        session_id=optional(payload, "sessionId", decode_str, path),
         detached=optional(payload, "detached", decode_bool, path),
     )
 
@@ -3674,6 +3962,14 @@ def parse_ask_answer(value: object, path: str = "AskAnswer") -> AskAnswer:
     )
 
 
+def parse_host_job_cancel_event(value: object, path: str = "HostJobCancelEvent") -> HostJobCancelEvent:
+    payload = expect_object(value, path)
+    required(payload, "type", cast('Decoder[Literal["host_job_cancel"]]', literal(frozenset({"host_job_cancel"}))), path)
+    return HostJobCancelEvent(
+        job_id=required(payload, "jobId", decode_str, path),
+    )
+
+
 def parse_host_tool_definition(value: object, path: str = "HostToolDefinition") -> HostToolDefinition:
     payload = expect_object(value, path)
     return HostToolDefinition(
@@ -3798,6 +4094,7 @@ _RPC_AGENT_EVENT_CASES: Final[dict[str, Decoder[RpcAgentEvent]]] = {
         "retry_fallback_applied": parse_retry_fallback_applied_event,
         "retry_fallback_succeeded": parse_retry_fallback_succeeded_event,
         "model_changed": parse_model_changed_event,
+        "session_skills_updated": parse_session_skills_updated_event,
         "config_warnings_changed": parse_config_warnings_changed_event,
         "advisor_cost_changed": parse_advisor_cost_changed_event,
         "advisor_yielded": parse_advisor_yielded_event,
@@ -3840,6 +4137,7 @@ _RPC_NOTIFICATION_CASES: Final[dict[str, Decoder[RpcNotification]]] = {
         "config_update": parse_config_update_event,
         "loop_updated": parse_loop_updated_event,
         "rpc_frame_error": parse_rpc_frame_error_event,
+        "host_job_cancel": parse_host_job_cancel_event,
         "agent_start": parse_rpc_agent_event,
         "agent_end": parse_rpc_agent_event,
         "turn_start": parse_rpc_agent_event,
@@ -3862,6 +4160,7 @@ _RPC_NOTIFICATION_CASES: Final[dict[str, Decoder[RpcNotification]]] = {
         "retry_fallback_applied": parse_rpc_agent_event,
         "retry_fallback_succeeded": parse_rpc_agent_event,
         "model_changed": parse_rpc_agent_event,
+        "session_skills_updated": parse_rpc_agent_event,
         "config_warnings_changed": parse_rpc_agent_event,
         "advisor_cost_changed": parse_rpc_agent_event,
         "advisor_yielded": parse_rpc_agent_event,
@@ -3890,20 +4189,24 @@ class WireClient:
     def _listen(self, frame_type: str, listener: Callable[..., None]) -> Callable[[], None]:
         raise NotImplementedError
 
-    def steer(self, message: str, *, images: Sequence[ImageContent] | None = None) -> None:
+    def steer(self, message: str, *, images: Sequence[ImageContent] | None = None, client_message_id: str | None = None) -> None:
         """Queue a steering message."""
         params: dict[str, object] = {}
         params["message"] = message
         if images is not None:
             params["images"] = list(images)
+        if client_message_id is not None:
+            params["clientMessageId"] = client_message_id
         self._command("steer", params)
 
-    def follow_up(self, message: str, *, images: Sequence[ImageContent] | None = None) -> None:
+    def follow_up(self, message: str, *, images: Sequence[ImageContent] | None = None, client_message_id: str | None = None) -> None:
         """Queue a follow-up message."""
         params: dict[str, object] = {}
         params["message"] = message
         if images is not None:
             params["images"] = list(images)
+        if client_message_id is not None:
+            params["clientMessageId"] = client_message_id
         self._command("follow_up", params)
 
     def remove_queued_message(self, message: str, queue: QueuedMessageQueue) -> RemoveQueuedMessageResult:
@@ -3966,6 +4269,43 @@ class WireClient:
             params["modelId"] = model_id
         return parse_open_session_result(self._command("open_session", params), "open_session")
 
+    def get_activity(self, session_id: str) -> SessionActivitySnapshot:
+        """Read authoritative session activity."""
+        params: dict[str, object] = {}
+        params["sessionId"] = session_id
+        return parse_session_activity_snapshot(self._command("get_activity", params), "get_activity")
+
+    def get_activity_detail(self, session_id: str, generation: str, kind: ActivityKind, activity_id: str) -> SessionActivityDetail:
+        """Read an activity item from the specified generation."""
+        params: dict[str, object] = {}
+        params["sessionId"] = session_id
+        params["generation"] = generation
+        params["kind"] = kind
+        params["activityId"] = activity_id
+        return parse_session_activity_detail(self._command("get_activity_detail", params), "get_activity_detail")
+
+    def get_session_recap(self, session_id: str) -> SessionRecapSnapshot:
+        """Read the persisted session recap."""
+        params: dict[str, object] = {}
+        params["sessionId"] = session_id
+        return parse_session_recap_snapshot(self._command("get_session_recap", params), "get_session_recap")
+
+    def get_session_skills(self, session_id: str, journal_session_id: str) -> SessionSkillsCatalogResult:
+        """Read session skill selection and catalog."""
+        params: dict[str, object] = {}
+        params["sessionId"] = session_id
+        params["journalSessionId"] = journal_session_id
+        return parse_session_skills_catalog_result(self._command("get_session_skills", params), "get_session_skills")
+
+    def set_session_skills(self, session_id: str, journal_session_id: str, expected_revision: str, skill_ids: Sequence[str]) -> SessionSkillsState:
+        """Apply a revision-guarded session skill selection."""
+        params: dict[str, object] = {}
+        params["sessionId"] = session_id
+        params["journalSessionId"] = journal_session_id
+        params["expectedRevision"] = expected_revision
+        params["skillIds"] = list(skill_ids)
+        return parse_session_skills_state(self._command("set_session_skills", params), "set_session_skills")
+
     def get_state(self) -> SessionState:
         """Snapshot the session state."""
         params: dict[str, object] = {}
@@ -4015,6 +4355,21 @@ class WireClient:
         """Read the raw session tree."""
         params: dict[str, object] = {}
         return parse_session_tree(self._command("get_tree", params), "get_tree")
+
+    def set_active_tools(self, tool_names: Sequence[str]) -> tuple[str, ...]:
+        """Restrict the session to the named active tools."""
+        params: dict[str, object] = {}
+        params["toolNames"] = list(tool_names)
+        return required(expect_object(self._command("set_active_tools", params), "set_active_tools"), "toolNames", array(decode_str), "set_active_tools")
+
+    def host_job_settle(self, job_id: str, text: str, *, is_error: bool | None = None) -> None:
+        """Complete a running host background job (see `HostToolResult.background`); its text reaches the owning agent as an async result."""
+        params: dict[str, object] = {}
+        params["jobId"] = job_id
+        params["text"] = text
+        if is_error is not None:
+            params["isError"] = is_error
+        self._command("host_job_settle", params)
 
     def set_subagent_subscription(self, level: SubagentSubscriptionLevel) -> SubagentSubscriptionLevel:
         """Select which subagent frames are forwarded."""
@@ -4468,6 +4823,10 @@ class WireClient:
         """Subscribe to `rpc_frame_error`: An event could not fit within the transport limits and was dropped."""
         return self._listen("rpc_frame_error", listener)
 
+    def on_host_job_cancel(self, listener: Callable[[HostJobCancelEvent], None]) -> Callable[[], None]:
+        """Subscribe to `host_job_cancel`: A host background job was cancelled by the agent's job tools, or a session switch, reset or shutdown, or could not be registered; a later `host_job_settle` for it fails."""
+        return self._listen("host_job_cancel", listener)
+
     def on_agent_start(self, listener: Callable[[AgentStartEvent], None]) -> Callable[[], None]:
         """Subscribe to `agent_start` frames."""
         return self._listen("agent_start", listener)
@@ -4556,6 +4915,10 @@ class WireClient:
         """Subscribe to `model_changed` frames."""
         return self._listen("model_changed", listener)
 
+    def on_session_skills_updated(self, listener: Callable[[SessionSkillsUpdatedEvent], None]) -> Callable[[], None]:
+        """Subscribe to `session_skills_updated` frames."""
+        return self._listen("session_skills_updated", listener)
+
     def on_config_warnings_changed(self, listener: Callable[[ConfigWarningsChangedEvent], None]) -> Callable[[], None]:
         """Subscribe to `config_warnings_changed` frames."""
         return self._listen("config_warnings_changed", listener)
@@ -4616,6 +4979,11 @@ class WireClient:
 __all__ = [
     "AbortAndDeliverQueueResult",
     "AbortAndRestoreQueueResult",
+    "ActivityItem",
+    "ActivityKind",
+    "ActivitySourceState",
+    "ActivitySources",
+    "ActivityStatus",
     "AdvisorCatchupEndEvent",
     "AdvisorCatchupStartEvent",
     "AdvisorCostChangedEvent",
@@ -4660,6 +5028,7 @@ __all__ = [
     "AvailableSlashCommand",
     "BashExecutionMessage",
     "BashResult",
+    "BranchImageContent",
     "BranchMessage",
     "BranchResult",
     "BranchSummaryMessage",
@@ -4710,6 +5079,7 @@ __all__ = [
     "GoalUpdatedEvent",
     "HandoffResult",
     "HookMessage",
+    "HostJobCancelEvent",
     "HostToolDefinition",
     "HostUriSchemeDefinition",
     "ImageContent",
@@ -4780,11 +5150,20 @@ __all__ = [
     "RpcNotification",
     "SelectOptionDetail",
     "SelectUiRequest",
+    "SessionActivityDetail",
+    "SessionActivitySnapshot",
     "SessionAiu",
     "SessionCredits",
     "SessionEntries",
     "SessionInfoUpdateEvent",
+    "SessionRecap",
+    "SessionRecapSnapshot",
     "SessionSettledEvent",
+    "SessionSkillCatalogEntry",
+    "SessionSkillDescriptor",
+    "SessionSkillsCatalogResult",
+    "SessionSkillsState",
+    "SessionSkillsUpdatedEvent",
     "SessionState",
     "SessionStats",
     "SessionTree",
@@ -4844,6 +5223,9 @@ __all__ = [
     "WidgetPlacement",
     "parse_abort_and_deliver_queue_result",
     "parse_abort_and_restore_queue_result",
+    "parse_activity_item",
+    "parse_activity_source_state",
+    "parse_activity_sources",
     "parse_advisor_catchup_end_event",
     "parse_advisor_catchup_start_event",
     "parse_advisor_cost_changed_event",
@@ -4883,6 +5265,7 @@ __all__ = [
     "parse_available_slash_command",
     "parse_bash_execution_message",
     "parse_bash_result",
+    "parse_branch_image_content",
     "parse_branch_message",
     "parse_branch_result",
     "parse_branch_summary_message",
@@ -4923,6 +5306,7 @@ __all__ = [
     "parse_goal_updated_event",
     "parse_handoff_result",
     "parse_hook_message",
+    "parse_host_job_cancel_event",
     "parse_host_tool_definition",
     "parse_host_uri_scheme_definition",
     "parse_image_content",
@@ -4984,11 +5368,20 @@ __all__ = [
     "parse_rpc_frame_error_event",
     "parse_select_option_detail",
     "parse_select_ui_request",
+    "parse_session_activity_detail",
+    "parse_session_activity_snapshot",
     "parse_session_aiu",
     "parse_session_credits",
     "parse_session_entries",
     "parse_session_info_update_event",
+    "parse_session_recap",
+    "parse_session_recap_snapshot",
     "parse_session_settled_event",
+    "parse_session_skill_catalog_entry",
+    "parse_session_skill_descriptor",
+    "parse_session_skills_catalog_result",
+    "parse_session_skills_state",
+    "parse_session_skills_updated_event",
     "parse_session_state",
     "parse_session_stats",
     "parse_session_tree",

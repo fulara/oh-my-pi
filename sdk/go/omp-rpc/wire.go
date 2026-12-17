@@ -209,6 +209,67 @@ func (v *ImageContentDetail) UnmarshalJSON(data []byte) error {
 	return unknownValue("ImageContentDetail", s)
 }
 
+// Inline image; also the shape hosts send with prompts.
+type BranchImageContent struct {
+	// Base64-encoded image bytes.
+	Data         string                     `json:"data"`
+	MimeType     string                     `json:"mimeType"`
+	Detail       *BranchImageContentDetail  `json:"detail,omitempty"`
+	URL          *string                    `json:"url,omitempty"`
+	ProviderFile map[string]json.RawMessage `json:"providerFile,omitempty"`
+	// Extra holds undeclared keys and declared keys whose value did not decode (that field stays zero).
+	// Encoding writes them back, over a declared field with the same key.
+	Extra map[string]json.RawMessage `json:"-"`
+}
+
+func (v *BranchImageContent) UnmarshalJSON(data []byte) error {
+	return decodeWith(data, "BranchImageContent", v.decodeFrom)
+}
+
+func (v *BranchImageContent) decodeFrom(raw map[string]json.RawMessage) error {
+	var out BranchImageContent
+	d := fieldDecoder{raw: raw, owner: "BranchImageContent", open: true}
+	d.constant("type", "image")
+	d.required("data", &out.Data)
+	d.required("mimeType", &out.MimeType)
+	d.optional("detail", &out.Detail)
+	d.optional("url", &out.URL)
+	d.optional("providerFile", &out.ProviderFile)
+	out.Extra = d.rest()
+	if d.err != nil {
+		return d.err
+	}
+	*v = out
+	return nil
+}
+
+func (v BranchImageContent) MarshalJSON() ([]byte, error) {
+	type plain BranchImageContent
+	return encodeObject(plain(v), `"type":"image"`, v.Extra)
+}
+
+type BranchImageContentDetail string
+
+const (
+	BranchImageContentDetailAuto     BranchImageContentDetail = "auto"
+	BranchImageContentDetailLow      BranchImageContentDetail = "low"
+	BranchImageContentDetailHigh     BranchImageContentDetail = "high"
+	BranchImageContentDetailOriginal BranchImageContentDetail = "original"
+)
+
+func (v *BranchImageContentDetail) UnmarshalJSON(data []byte) error {
+	s, err := decodeString(data, "BranchImageContentDetail")
+	if err != nil {
+		return err
+	}
+	switch value := BranchImageContentDetail(s); value {
+	case BranchImageContentDetailAuto, BranchImageContentDetailLow, BranchImageContentDetailHigh, BranchImageContentDetailOriginal:
+		*v = value
+		return nil
+	}
+	return unknownValue("BranchImageContentDetail", s)
+}
+
 // Inline audio attachment carried in user or tool-result messages.
 type AudioContent struct {
 	// Base64-encoded audio bytes.
@@ -2225,6 +2286,376 @@ func (v *SubagentStatus) UnmarshalJSON(data []byte) error {
 	return unknownValue("SubagentStatus", s)
 }
 
+type ActivityKind string
+
+const (
+	ActivityKindJob     ActivityKind = "job"
+	ActivityKindAgent   ActivityKind = "agent"
+	ActivityKindService ActivityKind = "service"
+)
+
+func (v *ActivityKind) UnmarshalJSON(data []byte) error {
+	s, err := decodeString(data, "ActivityKind")
+	if err != nil {
+		return err
+	}
+	switch value := ActivityKind(s); value {
+	case ActivityKindJob, ActivityKindAgent, ActivityKindService:
+		*v = value
+		return nil
+	}
+	return unknownValue("ActivityKind", s)
+}
+
+type ActivityStatus string
+
+const (
+	ActivityStatusPending    ActivityStatus = "pending"
+	ActivityStatusRunning    ActivityStatus = "running"
+	ActivityStatusCompleted  ActivityStatus = "completed"
+	ActivityStatusFailed     ActivityStatus = "failed"
+	ActivityStatusCancelled  ActivityStatus = "cancelled"
+	ActivityStatusStarting   ActivityStatus = "starting"
+	ActivityStatusReady      ActivityStatus = "ready"
+	ActivityStatusRestarting ActivityStatus = "restarting"
+	ActivityStatusStopping   ActivityStatus = "stopping"
+	ActivityStatusExited     ActivityStatus = "exited"
+	ActivityStatusAborted    ActivityStatus = "aborted"
+)
+
+func (v *ActivityStatus) UnmarshalJSON(data []byte) error {
+	s, err := decodeString(data, "ActivityStatus")
+	if err != nil {
+		return err
+	}
+	switch value := ActivityStatus(s); value {
+	case ActivityStatusPending, ActivityStatusRunning, ActivityStatusCompleted, ActivityStatusFailed, ActivityStatusCancelled, ActivityStatusStarting, ActivityStatusReady, ActivityStatusRestarting, ActivityStatusStopping, ActivityStatusExited, ActivityStatusAborted:
+		*v = value
+		return nil
+	}
+	return unknownValue("ActivityStatus", s)
+}
+
+type ActivityItem struct {
+	ID              string         `json:"id"`
+	Kind            ActivityKind   `json:"kind"`
+	Label           string         `json:"label"`
+	Status          ActivityStatus `json:"status"`
+	StartedAt       float64        `json:"startedAt"`
+	DetailAvailable bool           `json:"detailAvailable"`
+	EndedAt         *float64       `json:"endedAt,omitempty"`
+	ToolCallID      *string        `json:"toolCallId,omitempty"`
+	ExitCode        *int64         `json:"exitCode,omitempty"`
+	Queued          *bool          `json:"queued,omitempty"`
+}
+
+func (v *ActivityItem) UnmarshalJSON(data []byte) error {
+	return decodeWith(data, "ActivityItem", v.decodeFrom)
+}
+
+func (v *ActivityItem) decodeFrom(raw map[string]json.RawMessage) error {
+	var out ActivityItem
+	d := fieldDecoder{raw: raw, owner: "ActivityItem"}
+	d.required("id", &out.ID)
+	d.required("kind", &out.Kind)
+	d.required("label", &out.Label)
+	d.required("status", &out.Status)
+	d.required("startedAt", &out.StartedAt)
+	d.required("detailAvailable", &out.DetailAvailable)
+	d.optional("endedAt", &out.EndedAt)
+	d.optional("toolCallId", &out.ToolCallID)
+	d.optional("exitCode", &out.ExitCode)
+	d.optional("queued", &out.Queued)
+	if d.err != nil {
+		return d.err
+	}
+	*v = out
+	return nil
+}
+
+type ActivitySourceState struct {
+	Available bool    `json:"available"`
+	Error     *string `json:"error,omitempty"`
+}
+
+func (v *ActivitySourceState) UnmarshalJSON(data []byte) error {
+	return decodeWith(data, "ActivitySourceState", v.decodeFrom)
+}
+
+func (v *ActivitySourceState) decodeFrom(raw map[string]json.RawMessage) error {
+	var out ActivitySourceState
+	d := fieldDecoder{raw: raw, owner: "ActivitySourceState"}
+	d.required("available", &out.Available)
+	d.optional("error", &out.Error)
+	if d.err != nil {
+		return d.err
+	}
+	*v = out
+	return nil
+}
+
+type ActivitySources struct {
+	Jobs     ActivitySourceState `json:"jobs"`
+	Agents   ActivitySourceState `json:"agents"`
+	Services ActivitySourceState `json:"services"`
+}
+
+func (v *ActivitySources) UnmarshalJSON(data []byte) error {
+	return decodeWith(data, "ActivitySources", v.decodeFrom)
+}
+
+func (v *ActivitySources) decodeFrom(raw map[string]json.RawMessage) error {
+	var out ActivitySources
+	d := fieldDecoder{raw: raw, owner: "ActivitySources"}
+	d.required("jobs", &out.Jobs)
+	d.required("agents", &out.Agents)
+	d.required("services", &out.Services)
+	if d.err != nil {
+		return d.err
+	}
+	*v = out
+	return nil
+}
+
+type SessionActivitySnapshot struct {
+	SessionID  string          `json:"sessionId"`
+	Generation string          `json:"generation"`
+	ObservedAt float64         `json:"observedAt"`
+	Items      []ActivityItem  `json:"items"`
+	Sources    ActivitySources `json:"sources"`
+}
+
+func (v *SessionActivitySnapshot) UnmarshalJSON(data []byte) error {
+	return decodeWith(data, "SessionActivitySnapshot", v.decodeFrom)
+}
+
+func (v *SessionActivitySnapshot) decodeFrom(raw map[string]json.RawMessage) error {
+	var out SessionActivitySnapshot
+	d := fieldDecoder{raw: raw, owner: "SessionActivitySnapshot"}
+	d.required("sessionId", &out.SessionID)
+	d.required("generation", &out.Generation)
+	d.required("observedAt", &out.ObservedAt)
+	d.required("items", &out.Items)
+	d.required("sources", &out.Sources)
+	if d.err != nil {
+		return d.err
+	}
+	*v = out
+	return nil
+}
+
+type SessionActivityDetail struct {
+	SessionID  string       `json:"sessionId"`
+	Generation string       `json:"generation"`
+	Kind       ActivityKind `json:"kind"`
+	ActivityID string       `json:"activityId"`
+	Text       string       `json:"text"`
+	Truncated  bool         `json:"truncated"`
+	ObservedAt float64      `json:"observedAt"`
+}
+
+func (v *SessionActivityDetail) UnmarshalJSON(data []byte) error {
+	return decodeWith(data, "SessionActivityDetail", v.decodeFrom)
+}
+
+func (v *SessionActivityDetail) decodeFrom(raw map[string]json.RawMessage) error {
+	var out SessionActivityDetail
+	d := fieldDecoder{raw: raw, owner: "SessionActivityDetail"}
+	d.required("sessionId", &out.SessionID)
+	d.required("generation", &out.Generation)
+	d.required("kind", &out.Kind)
+	d.required("activityId", &out.ActivityID)
+	d.required("text", &out.Text)
+	d.required("truncated", &out.Truncated)
+	d.required("observedAt", &out.ObservedAt)
+	if d.err != nil {
+		return d.err
+	}
+	*v = out
+	return nil
+}
+
+type SessionRecap struct {
+	ID           int64   `json:"id"`
+	Text         string  `json:"text"`
+	CreatedAt    float64 `json:"createdAt"`
+	SourceLeafID *string `json:"sourceLeafId"`
+	Stale        *bool   `json:"stale"`
+}
+
+func (v *SessionRecap) UnmarshalJSON(data []byte) error {
+	return decodeWith(data, "SessionRecap", v.decodeFrom)
+}
+
+func (v *SessionRecap) decodeFrom(raw map[string]json.RawMessage) error {
+	var out SessionRecap
+	d := fieldDecoder{raw: raw, owner: "SessionRecap"}
+	d.required("id", &out.ID)
+	d.required("text", &out.Text)
+	d.required("createdAt", &out.CreatedAt)
+	d.nullable("sourceLeafId", &out.SourceLeafID)
+	d.nullable("stale", &out.Stale)
+	if d.err != nil {
+		return d.err
+	}
+	*v = out
+	return nil
+}
+
+type SessionRecapSnapshot struct {
+	SessionID   string        `json:"sessionId"`
+	Enabled     bool          `json:"enabled"`
+	IdleSeconds float64       `json:"idleSeconds"`
+	Generating  bool          `json:"generating"`
+	Recap       *SessionRecap `json:"recap"`
+	Error       *string       `json:"error,omitempty"`
+}
+
+func (v *SessionRecapSnapshot) UnmarshalJSON(data []byte) error {
+	return decodeWith(data, "SessionRecapSnapshot", v.decodeFrom)
+}
+
+func (v *SessionRecapSnapshot) decodeFrom(raw map[string]json.RawMessage) error {
+	var out SessionRecapSnapshot
+	d := fieldDecoder{raw: raw, owner: "SessionRecapSnapshot"}
+	d.required("sessionId", &out.SessionID)
+	d.required("enabled", &out.Enabled)
+	d.required("idleSeconds", &out.IdleSeconds)
+	d.required("generating", &out.Generating)
+	d.nullable("recap", &out.Recap)
+	d.optional("error", &out.Error)
+	if d.err != nil {
+		return d.err
+	}
+	*v = out
+	return nil
+}
+
+type SessionSkillDescriptor struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Hash string `json:"hash"`
+}
+
+func (v *SessionSkillDescriptor) UnmarshalJSON(data []byte) error {
+	return decodeWith(data, "SessionSkillDescriptor", v.decodeFrom)
+}
+
+func (v *SessionSkillDescriptor) decodeFrom(raw map[string]json.RawMessage) error {
+	var out SessionSkillDescriptor
+	d := fieldDecoder{raw: raw, owner: "SessionSkillDescriptor"}
+	d.required("id", &out.ID)
+	d.required("name", &out.Name)
+	d.required("hash", &out.Hash)
+	if d.err != nil {
+		return d.err
+	}
+	*v = out
+	return nil
+}
+
+type SessionSkillCatalogEntry struct {
+	ID          string                         `json:"id"`
+	Name        string                         `json:"name"`
+	Description string                         `json:"description"`
+	Status      SessionSkillCatalogEntryStatus `json:"status"`
+}
+
+func (v *SessionSkillCatalogEntry) UnmarshalJSON(data []byte) error {
+	return decodeWith(data, "SessionSkillCatalogEntry", v.decodeFrom)
+}
+
+func (v *SessionSkillCatalogEntry) decodeFrom(raw map[string]json.RawMessage) error {
+	var out SessionSkillCatalogEntry
+	d := fieldDecoder{raw: raw, owner: "SessionSkillCatalogEntry"}
+	d.required("id", &out.ID)
+	d.required("name", &out.Name)
+	d.required("description", &out.Description)
+	d.required("status", &out.Status)
+	if d.err != nil {
+		return d.err
+	}
+	*v = out
+	return nil
+}
+
+type SessionSkillCatalogEntryStatus string
+
+const (
+	SessionSkillCatalogEntryStatusAvailable SessionSkillCatalogEntryStatus = "available"
+	SessionSkillCatalogEntryStatusChanged   SessionSkillCatalogEntryStatus = "changed"
+	SessionSkillCatalogEntryStatusMissing   SessionSkillCatalogEntryStatus = "missing"
+)
+
+func (v *SessionSkillCatalogEntryStatus) UnmarshalJSON(data []byte) error {
+	s, err := decodeString(data, "SessionSkillCatalogEntryStatus")
+	if err != nil {
+		return err
+	}
+	switch value := SessionSkillCatalogEntryStatus(s); value {
+	case SessionSkillCatalogEntryStatusAvailable, SessionSkillCatalogEntryStatusChanged, SessionSkillCatalogEntryStatusMissing:
+		*v = value
+		return nil
+	}
+	return unknownValue("SessionSkillCatalogEntryStatus", s)
+}
+
+type SessionSkillsState struct {
+	SessionID        string                   `json:"sessionId"`
+	JournalSessionID string                   `json:"journalSessionId"`
+	Revision         string                   `json:"revision"`
+	Selected         []SessionSkillDescriptor `json:"selected"`
+	ActiveRevision   string                   `json:"activeRevision"`
+	Active           []SessionSkillDescriptor `json:"active"`
+	Pending          bool                     `json:"pending"`
+	Applying         bool                     `json:"applying"`
+	Error            *string                  `json:"error,omitempty"`
+}
+
+func (v *SessionSkillsState) UnmarshalJSON(data []byte) error {
+	return decodeWith(data, "SessionSkillsState", v.decodeFrom)
+}
+
+func (v *SessionSkillsState) decodeFrom(raw map[string]json.RawMessage) error {
+	var out SessionSkillsState
+	d := fieldDecoder{raw: raw, owner: "SessionSkillsState"}
+	d.required("sessionId", &out.SessionID)
+	d.required("journalSessionId", &out.JournalSessionID)
+	d.required("revision", &out.Revision)
+	d.required("selected", &out.Selected)
+	d.required("activeRevision", &out.ActiveRevision)
+	d.required("active", &out.Active)
+	d.required("pending", &out.Pending)
+	d.required("applying", &out.Applying)
+	d.optional("error", &out.Error)
+	if d.err != nil {
+		return d.err
+	}
+	*v = out
+	return nil
+}
+
+type SessionSkillsCatalogResult struct {
+	State   SessionSkillsState         `json:"state"`
+	Catalog []SessionSkillCatalogEntry `json:"catalog"`
+}
+
+func (v *SessionSkillsCatalogResult) UnmarshalJSON(data []byte) error {
+	return decodeWith(data, "SessionSkillsCatalogResult", v.decodeFrom)
+}
+
+func (v *SessionSkillsCatalogResult) decodeFrom(raw map[string]json.RawMessage) error {
+	var out SessionSkillsCatalogResult
+	d := fieldDecoder{raw: raw, owner: "SessionSkillsCatalogResult"}
+	d.required("state", &out.State)
+	d.required("catalog", &out.Catalog)
+	if d.err != nil {
+		return d.err
+	}
+	*v = out
+	return nil
+}
+
 type TodoItem struct {
 	Content string     `json:"content"`
 	Status  TodoStatus `json:"status"`
@@ -2840,12 +3271,14 @@ type SessionState struct {
 	FollowUpMode   QueueMode                 `json:"followUpMode"`
 	InterruptMode  InterruptMode             `json:"interruptMode"`
 	// Texts that, submitted alone, are omp's continue shortcut: clients send `resume` instead of a prompt. Absent from hosts that predate it, where they are `.` and `c`.
-	ContinueShortcuts     []string `json:"continueShortcuts,omitempty"`
-	SessionFile           *string  `json:"sessionFile,omitempty"`
-	SessionName           *string  `json:"sessionName,omitempty"`
-	AutoCompactionEnabled bool     `json:"autoCompactionEnabled"`
-	FastModeEnabled       bool     `json:"fastModeEnabled"`
-	FastModeActive        bool     `json:"fastModeActive"`
+	ContinueShortcuts []string `json:"continueShortcuts,omitempty"`
+	SessionFile       *string  `json:"sessionFile,omitempty"`
+	// Runtime working directory; differs from the session header's cwd when that directory is missing.
+	Cwd                   *string `json:"cwd,omitempty"`
+	SessionName           *string `json:"sessionName,omitempty"`
+	AutoCompactionEnabled bool    `json:"autoCompactionEnabled"`
+	FastModeEnabled       bool    `json:"fastModeEnabled"`
+	FastModeActive        bool    `json:"fastModeActive"`
 	// Plan mode is on; `/plan on` and `/plan off` switch it.
 	PlanModeEnabled bool `json:"planModeEnabled"`
 	// Turning Fast on for the active model changes its requests, otherwise `set_fast_mode` refuses to enable it. An Anthropic-compatible host supports it when its resolved compat marks it first-party (`firstPartyProvider`); a model whose compat forces Fast (`fastMode`) sends it on every request, so it reports no support. Turning Fast off does not depend on it: `fastModeEnabled` can stay true on a model without support. Absent from hosts that predate it, where support is unknown.
@@ -2884,7 +3317,8 @@ type SessionState struct {
 	// Current goal mode; null when the session has no goal.
 	Goal *GoalModeState `json:"goal"`
 	// Loop mode; null when off. `/loop` switches it.
-	Loop *LoopState `json:"loop"`
+	Loop          *LoopState          `json:"loop"`
+	SessionSkills *SessionSkillsState `json:"sessionSkills,omitempty"`
 }
 
 func (v *SessionState) UnmarshalJSON(data []byte) error {
@@ -2906,6 +3340,7 @@ func (v *SessionState) decodeFrom(raw map[string]json.RawMessage) error {
 	d.defaulted("interruptMode", &out.InterruptMode, `"immediate"`)
 	d.optional("continueShortcuts", &out.ContinueShortcuts)
 	d.optional("sessionFile", &out.SessionFile)
+	d.optional("cwd", &out.Cwd)
 	d.optional("sessionName", &out.SessionName)
 	d.defaulted("autoCompactionEnabled", &out.AutoCompactionEnabled, `false`)
 	d.defaulted("fastModeEnabled", &out.FastModeEnabled, `false`)
@@ -2934,6 +3369,7 @@ func (v *SessionState) decodeFrom(raw map[string]json.RawMessage) error {
 	d.optional("contextUsage", &out.ContextUsage)
 	d.defaulted("goal", &out.Goal, `null`)
 	d.defaulted("loop", &out.Loop, `null`)
+	d.optional("sessionSkills", &out.SessionSkills)
 	if d.err != nil {
 		return d.err
 	}
@@ -3433,8 +3869,9 @@ func (v *AbortAndRestoreQueueResult) decodeFrom(raw map[string]json.RawMessage) 
 }
 
 type BranchMessage struct {
-	EntryID string `json:"entryId"`
-	Text    string `json:"text"`
+	EntryID    string `json:"entryId"`
+	Text       string `json:"text"`
+	ImageCount int64  `json:"imageCount"`
 }
 
 func (v *BranchMessage) UnmarshalJSON(data []byte) error {
@@ -3446,6 +3883,7 @@ func (v *BranchMessage) decodeFrom(raw map[string]json.RawMessage) error {
 	d := fieldDecoder{raw: raw, owner: "BranchMessage"}
 	d.required("entryId", &out.EntryID)
 	d.required("text", &out.Text)
+	d.required("imageCount", &out.ImageCount)
 	if d.err != nil {
 		return d.err
 	}
@@ -3454,8 +3892,9 @@ func (v *BranchMessage) decodeFrom(raw map[string]json.RawMessage) error {
 }
 
 type BranchResult struct {
-	Text      string `json:"text"`
-	Cancelled bool   `json:"cancelled"`
+	Text      string               `json:"text"`
+	Images    []BranchImageContent `json:"images"`
+	Cancelled bool                 `json:"cancelled"`
 }
 
 func (v *BranchResult) UnmarshalJSON(data []byte) error {
@@ -3466,6 +3905,7 @@ func (v *BranchResult) decodeFrom(raw map[string]json.RawMessage) error {
 	var out BranchResult
 	d := fieldDecoder{raw: raw, owner: "BranchResult"}
 	d.required("text", &out.Text)
+	d.required("images", &out.Images)
 	d.required("cancelled", &out.Cancelled)
 	if d.err != nil {
 		return d.err
@@ -3766,16 +4206,19 @@ func (v *SessionTree) decodeFrom(raw map[string]json.RawMessage) error {
 }
 
 type SubagentSnapshot struct {
-	ID          string         `json:"id"`
-	Index       int64          `json:"index"`
-	Agent       string         `json:"agent"`
-	AgentSource AgentSource    `json:"agentSource"`
-	Status      SubagentStatus `json:"status"`
-	LastUpdate  int64          `json:"lastUpdate"`
-	Description *string        `json:"description,omitempty"`
-	Task        *string        `json:"task,omitempty"`
-	Assignment  *string        `json:"assignment,omitempty"`
-	SessionFile *string        `json:"sessionFile,omitempty"`
+	ID              string         `json:"id"`
+	Index           int64          `json:"index"`
+	Agent           string         `json:"agent"`
+	AgentSource     AgentSource    `json:"agentSource"`
+	Status          SubagentStatus `json:"status"`
+	LastUpdate      int64          `json:"lastUpdate"`
+	Description     *string        `json:"description,omitempty"`
+	Task            *string        `json:"task,omitempty"`
+	Assignment      *string        `json:"assignment,omitempty"`
+	SessionFile     *string        `json:"sessionFile,omitempty"`
+	ParentSessionID *string        `json:"parentSessionId,omitempty"`
+	SessionID       *string        `json:"sessionId,omitempty"`
+	StartedAt       *int64         `json:"startedAt,omitempty"`
 	// Raw `AgentProgress` record.
 	Progress         map[string]json.RawMessage `json:"progress,omitempty"`
 	ParentToolCallID *string                    `json:"parentToolCallId,omitempty"`
@@ -3798,6 +4241,9 @@ func (v *SubagentSnapshot) decodeFrom(raw map[string]json.RawMessage) error {
 	d.optional("task", &out.Task)
 	d.optional("assignment", &out.Assignment)
 	d.optional("sessionFile", &out.SessionFile)
+	d.optional("parentSessionId", &out.ParentSessionID)
+	d.optional("sessionId", &out.SessionID)
+	d.optional("startedAt", &out.StartedAt)
 	d.optional("progress", &out.Progress)
 	d.optional("parentToolCallId", &out.ParentToolCallID)
 	if d.err != nil {
@@ -4893,6 +5339,31 @@ func (v ModelChangedEvent) MarshalJSON() ([]byte, error) {
 	return encodeObject(plain(v), `"type":"model_changed"`, nil)
 }
 
+type SessionSkillsUpdatedEvent struct {
+	SessionSkills SessionSkillsState `json:"sessionSkills"`
+}
+
+func (v *SessionSkillsUpdatedEvent) UnmarshalJSON(data []byte) error {
+	return decodeWith(data, "SessionSkillsUpdatedEvent", v.decodeFrom)
+}
+
+func (v *SessionSkillsUpdatedEvent) decodeFrom(raw map[string]json.RawMessage) error {
+	var out SessionSkillsUpdatedEvent
+	d := fieldDecoder{raw: raw, owner: "SessionSkillsUpdatedEvent"}
+	d.constant("type", "session_skills_updated")
+	d.required("sessionSkills", &out.SessionSkills)
+	if d.err != nil {
+		return d.err
+	}
+	*v = out
+	return nil
+}
+
+func (v SessionSkillsUpdatedEvent) MarshalJSON() ([]byte, error) {
+	type plain SessionSkillsUpdatedEvent
+	return encodeObject(plain(v), `"type":"session_skills_updated"`, nil)
+}
+
 type ConfigWarningsChangedEvent struct{}
 
 func (v *ConfigWarningsChangedEvent) UnmarshalJSON(data []byte) error {
@@ -5291,6 +5762,7 @@ func (CacheWarmingEndEvent) isRpcAgentEvent()        {}
 func (RetryFallbackAppliedEvent) isRpcAgentEvent()   {}
 func (RetryFallbackSucceededEvent) isRpcAgentEvent() {}
 func (ModelChangedEvent) isRpcAgentEvent()           {}
+func (SessionSkillsUpdatedEvent) isRpcAgentEvent()   {}
 func (ConfigWarningsChangedEvent) isRpcAgentEvent()  {}
 func (AdvisorCostChangedEvent) isRpcAgentEvent()     {}
 func (AdvisorYieldedEvent) isRpcAgentEvent()         {}
@@ -5370,6 +5842,8 @@ func (v *RpcAgentEvent) decodeFrom(raw map[string]json.RawMessage) error {
 		value, err = decodeVariant[RetryFallbackSucceededEvent](raw)
 	case "model_changed":
 		value, err = decodeVariant[ModelChangedEvent](raw)
+	case "session_skills_updated":
+		value, err = decodeVariant[SessionSkillsUpdatedEvent](raw)
 	case "config_warnings_changed":
 		value, err = decodeVariant[ConfigWarningsChangedEvent](raw)
 	case "advisor_cost_changed":
@@ -5659,6 +6133,8 @@ type SubagentLifecyclePayload struct {
 	Description      *string                 `json:"description,omitempty"`
 	SessionFile      *string                 `json:"sessionFile,omitempty"`
 	ParentToolCallID *string                 `json:"parentToolCallId,omitempty"`
+	ParentSessionID  *string                 `json:"parentSessionId,omitempty"`
+	SessionID        *string                 `json:"sessionId,omitempty"`
 	// The subagent runs as a detached background job.
 	Detached *bool `json:"detached,omitempty"`
 }
@@ -5678,6 +6154,8 @@ func (v *SubagentLifecyclePayload) decodeFrom(raw map[string]json.RawMessage) er
 	d.optional("description", &out.Description)
 	d.optional("sessionFile", &out.SessionFile)
 	d.optional("parentToolCallId", &out.ParentToolCallID)
+	d.optional("parentSessionId", &out.ParentSessionID)
+	d.optional("sessionId", &out.SessionID)
 	d.optional("detached", &out.Detached)
 	if d.err != nil {
 		return d.err
@@ -7234,11 +7712,37 @@ func (v HostToolUpdate) MarshalJSON() ([]byte, error) {
 	return encodeObject(plain(v), `"type":"host_tool_update"`, nil)
 }
 
+// Background job a successful host tool result starts for the calling agent.
+type HostToolBackground struct {
+	// Job id; a call naming an already registered job fails.
+	JobID string `json:"jobId"`
+	// Job label shown in job listings and activity.
+	Label string `json:"label"`
+}
+
+func (v *HostToolBackground) UnmarshalJSON(data []byte) error {
+	return decodeWith(data, "HostToolBackground", v.decodeFrom)
+}
+
+func (v *HostToolBackground) decodeFrom(raw map[string]json.RawMessage) error {
+	var out HostToolBackground
+	d := fieldDecoder{raw: raw, owner: "HostToolBackground"}
+	d.required("jobId", &out.JobID)
+	d.required("label", &out.Label)
+	if d.err != nil {
+		return d.err
+	}
+	*v = out
+	return nil
+}
+
 // Completes a pending host tool call; `isError` surfaces the content as a tool error.
 type HostToolResult struct {
 	ID      string                `json:"id"`
 	Result  HostToolResultPayload `json:"result"`
 	IsError *bool                 `json:"isError,omitempty"`
+	// Register a `host` background job owned by the calling agent; the call resolves with `result` at once and `host_job_settle` completes the job. Ignored with `isError`.
+	Background *HostToolBackground `json:"background,omitempty"`
 }
 
 func (v *HostToolResult) UnmarshalJSON(data []byte) error {
@@ -7252,6 +7756,7 @@ func (v *HostToolResult) decodeFrom(raw map[string]json.RawMessage) error {
 	d.required("id", &out.ID)
 	d.required("result", &out.Result)
 	d.optional("isError", &out.IsError)
+	d.optional("background", &out.Background)
 	if d.err != nil {
 		return d.err
 	}
@@ -7262,6 +7767,32 @@ func (v *HostToolResult) decodeFrom(raw map[string]json.RawMessage) error {
 func (v HostToolResult) MarshalJSON() ([]byte, error) {
 	type plain HostToolResult
 	return encodeObject(plain(v), `"type":"host_tool_result"`, nil)
+}
+
+// A host background job was cancelled by the agent's job tools, or a session switch, reset or shutdown, or could not be registered; a later `host_job_settle` for it fails.
+type HostJobCancelEvent struct {
+	JobID string `json:"jobId"`
+}
+
+func (v *HostJobCancelEvent) UnmarshalJSON(data []byte) error {
+	return decodeWith(data, "HostJobCancelEvent", v.decodeFrom)
+}
+
+func (v *HostJobCancelEvent) decodeFrom(raw map[string]json.RawMessage) error {
+	var out HostJobCancelEvent
+	d := fieldDecoder{raw: raw, owner: "HostJobCancelEvent"}
+	d.constant("type", "host_job_cancel")
+	d.required("jobId", &out.JobID)
+	if d.err != nil {
+		return d.err
+	}
+	*v = out
+	return nil
+}
+
+func (v HostJobCancelEvent) MarshalJSON() ([]byte, error) {
+	type plain HostJobCancelEvent
+	return encodeObject(plain(v), `"type":"host_job_cancel"`, nil)
 }
 
 type HostUriOperation string
@@ -7627,6 +8158,7 @@ func (SessionInfoUpdateEvent) isRpcNotification()       {}
 func (ConfigUpdateEvent) isRpcNotification()            {}
 func (LoopUpdatedEvent) isRpcNotification()             {}
 func (RpcFrameErrorEvent) isRpcNotification()           {}
+func (HostJobCancelEvent) isRpcNotification()           {}
 func (AgentStartEvent) isRpcNotification()              {}
 func (AgentEndEvent) isRpcNotification()                {}
 func (TurnStartEvent) isRpcNotification()               {}
@@ -7649,6 +8181,7 @@ func (CacheWarmingEndEvent) isRpcNotification()         {}
 func (RetryFallbackAppliedEvent) isRpcNotification()    {}
 func (RetryFallbackSucceededEvent) isRpcNotification()  {}
 func (ModelChangedEvent) isRpcNotification()            {}
+func (SessionSkillsUpdatedEvent) isRpcNotification()    {}
 func (ConfigWarningsChangedEvent) isRpcNotification()   {}
 func (AdvisorCostChangedEvent) isRpcNotification()      {}
 func (AdvisorYieldedEvent) isRpcNotification()          {}
@@ -7725,6 +8258,8 @@ func (v *RpcNotification) UnmarshalJSON(data []byte) error {
 		value, err = decodeVariant[LoopUpdatedEvent](raw)
 	case "rpc_frame_error":
 		value, err = decodeVariant[RpcFrameErrorEvent](raw)
+	case "host_job_cancel":
+		value, err = decodeVariant[HostJobCancelEvent](raw)
 	case "agent_start":
 		value, err = decodeVariant[AgentStartEvent](raw)
 	case "agent_end":
@@ -7769,6 +8304,8 @@ func (v *RpcNotification) UnmarshalJSON(data []byte) error {
 		value, err = decodeVariant[RetryFallbackSucceededEvent](raw)
 	case "model_changed":
 		value, err = decodeVariant[ModelChangedEvent](raw)
+	case "session_skills_updated":
+		value, err = decodeVariant[SessionSkillsUpdatedEvent](raw)
 	case "config_warnings_changed":
 		value, err = decodeVariant[ConfigWarningsChangedEvent](raw)
 	case "advisor_cost_changed":
@@ -7847,6 +8384,7 @@ func (SessionInfoUpdateEvent) isRpcServerFrame()       {}
 func (ConfigUpdateEvent) isRpcServerFrame()            {}
 func (LoopUpdatedEvent) isRpcServerFrame()             {}
 func (RpcFrameErrorEvent) isRpcServerFrame()           {}
+func (HostJobCancelEvent) isRpcServerFrame()           {}
 func (AgentStartEvent) isRpcServerFrame()              {}
 func (AgentEndEvent) isRpcServerFrame()                {}
 func (TurnStartEvent) isRpcServerFrame()               {}
@@ -7869,6 +8407,7 @@ func (CacheWarmingEndEvent) isRpcServerFrame()         {}
 func (RetryFallbackAppliedEvent) isRpcServerFrame()    {}
 func (RetryFallbackSucceededEvent) isRpcServerFrame()  {}
 func (ModelChangedEvent) isRpcServerFrame()            {}
+func (SessionSkillsUpdatedEvent) isRpcServerFrame()    {}
 func (ConfigWarningsChangedEvent) isRpcServerFrame()   {}
 func (AdvisorCostChangedEvent) isRpcServerFrame()      {}
 func (AdvisorYieldedEvent) isRpcServerFrame()          {}
@@ -7955,6 +8494,8 @@ func (v *RpcServerFrame) UnmarshalJSON(data []byte) error {
 		value, err = decodeVariant[LoopUpdatedEvent](raw)
 	case "rpc_frame_error":
 		value, err = decodeVariant[RpcFrameErrorEvent](raw)
+	case "host_job_cancel":
+		value, err = decodeVariant[HostJobCancelEvent](raw)
 	case "agent_start":
 		value, err = decodeVariant[AgentStartEvent](raw)
 	case "agent_end":
@@ -7999,6 +8540,8 @@ func (v *RpcServerFrame) UnmarshalJSON(data []byte) error {
 		value, err = decodeVariant[RetryFallbackSucceededEvent](raw)
 	case "model_changed":
 		value, err = decodeVariant[ModelChangedEvent](raw)
+	case "session_skills_updated":
+		value, err = decodeVariant[SessionSkillsUpdatedEvent](raw)
 	case "config_warnings_changed":
 		value, err = decodeVariant[ConfigWarningsChangedEvent](raw)
 	case "advisor_cost_changed":
@@ -8163,6 +8706,25 @@ func (v *SetTodosResult) decodeFrom(raw map[string]json.RawMessage) error {
 	var out SetTodosResult
 	d := fieldDecoder{raw: raw, owner: "SetTodosResult"}
 	d.required("todoPhases", &out.TodoPhases)
+	if d.err != nil {
+		return d.err
+	}
+	*v = out
+	return nil
+}
+
+type SetActiveToolsResult struct {
+	ToolNames []string `json:"toolNames"`
+}
+
+func (v *SetActiveToolsResult) UnmarshalJSON(data []byte) error {
+	return decodeWith(data, "SetActiveToolsResult", v.decodeFrom)
+}
+
+func (v *SetActiveToolsResult) decodeFrom(raw map[string]json.RawMessage) error {
+	var out SetActiveToolsResult
+	d := fieldDecoder{raw: raw, owner: "SetActiveToolsResult"}
+	d.required("toolNames", &out.ToolNames)
 	if d.err != nil {
 		return d.err
 	}
@@ -8689,6 +9251,7 @@ type PromptCommand struct {
 	Message string `json:"message"`
 	// Images attached to the message.
 	Images            []ImageContent     `json:"images,omitempty"`
+	ClientMessageID   *string            `json:"clientMessageId,omitempty"`
 	StreamingBehavior *StreamingBehavior `json:"streamingBehavior,omitempty"`
 }
 
@@ -8704,7 +9267,8 @@ func (c Commands) Prompt(ctx context.Context, p PromptCommand) (PromptAck, error
 type SteerCommand struct {
 	Message string `json:"message"`
 	// Images attached to the message.
-	Images []ImageContent `json:"images,omitempty"`
+	Images          []ImageContent `json:"images,omitempty"`
+	ClientMessageID *string        `json:"clientMessageId,omitempty"`
 }
 
 // Steer sends "steer": Queue a steering message.
@@ -8716,7 +9280,8 @@ func (c Commands) Steer(ctx context.Context, p SteerCommand) error {
 type FollowUpCommand struct {
 	Message string `json:"message"`
 	// Images attached to the message.
-	Images []ImageContent `json:"images,omitempty"`
+	Images          []ImageContent `json:"images,omitempty"`
+	ClientMessageID *string        `json:"clientMessageId,omitempty"`
 }
 
 // FollowUp sends "follow_up": Queue a follow-up message.
@@ -8821,6 +9386,73 @@ func (c Commands) OpenSession(ctx context.Context, p OpenSessionCommand) (OpenSe
 	return out, err
 }
 
+// GetActivityCommand holds the parameters of "get_activity".
+type GetActivityCommand struct {
+	SessionID string `json:"sessionId"`
+}
+
+// GetActivity sends "get_activity": Read authoritative session activity.
+func (c Commands) GetActivity(ctx context.Context, p GetActivityCommand) (SessionActivitySnapshot, error) {
+	var out SessionActivitySnapshot
+	err := c.call(ctx, "get_activity", p, 0, &out)
+	return out, err
+}
+
+// GetActivityDetailCommand holds the parameters of "get_activity_detail".
+type GetActivityDetailCommand struct {
+	SessionID  string       `json:"sessionId"`
+	Generation string       `json:"generation"`
+	Kind       ActivityKind `json:"kind"`
+	ActivityID string       `json:"activityId"`
+}
+
+// GetActivityDetail sends "get_activity_detail": Read an activity item from the specified generation.
+func (c Commands) GetActivityDetail(ctx context.Context, p GetActivityDetailCommand) (SessionActivityDetail, error) {
+	var out SessionActivityDetail
+	err := c.call(ctx, "get_activity_detail", p, 0, &out)
+	return out, err
+}
+
+// GetSessionRecapCommand holds the parameters of "get_session_recap".
+type GetSessionRecapCommand struct {
+	SessionID string `json:"sessionId"`
+}
+
+// GetSessionRecap sends "get_session_recap": Read the persisted session recap.
+func (c Commands) GetSessionRecap(ctx context.Context, p GetSessionRecapCommand) (SessionRecapSnapshot, error) {
+	var out SessionRecapSnapshot
+	err := c.call(ctx, "get_session_recap", p, 0, &out)
+	return out, err
+}
+
+// GetSessionSkillsCommand holds the parameters of "get_session_skills".
+type GetSessionSkillsCommand struct {
+	SessionID        string `json:"sessionId"`
+	JournalSessionID string `json:"journalSessionId"`
+}
+
+// GetSessionSkills sends "get_session_skills": Read session skill selection and catalog.
+func (c Commands) GetSessionSkills(ctx context.Context, p GetSessionSkillsCommand) (SessionSkillsCatalogResult, error) {
+	var out SessionSkillsCatalogResult
+	err := c.call(ctx, "get_session_skills", p, 0, &out)
+	return out, err
+}
+
+// SetSessionSkillsCommand holds the parameters of "set_session_skills".
+type SetSessionSkillsCommand struct {
+	SessionID        string   `json:"sessionId"`
+	JournalSessionID string   `json:"journalSessionId"`
+	ExpectedRevision string   `json:"expectedRevision"`
+	SkillIds         []string `json:"skillIds"`
+}
+
+// SetSessionSkills sends "set_session_skills": Apply a revision-guarded session skill selection.
+func (c Commands) SetSessionSkills(ctx context.Context, p SetSessionSkillsCommand) (SessionSkillsState, error) {
+	var out SessionSkillsState
+	err := c.call(ctx, "set_session_skills", p, 0, &out)
+	return out, err
+}
+
 // GetState sends "get_state": Snapshot the session state.
 func (c Commands) GetState(ctx context.Context) (SessionState, error) {
 	var out SessionState
@@ -8916,6 +9548,18 @@ func (c Commands) SetTodos(ctx context.Context, p SetTodosCommand) ([]TodoPhase,
 	return out.TodoPhases, err
 }
 
+// SetActiveToolsCommand holds the parameters of "set_active_tools".
+type SetActiveToolsCommand struct {
+	ToolNames []string `json:"toolNames"`
+}
+
+// SetActiveTools sends "set_active_tools": Restrict the session to the named active tools.
+func (c Commands) SetActiveTools(ctx context.Context, p SetActiveToolsCommand) ([]string, error) {
+	var out SetActiveToolsResult
+	err := c.call(ctx, "set_active_tools", p, 0, &out)
+	return out.ToolNames, err
+}
+
 // SetHostToolsCommand holds the parameters of "set_host_tools".
 type SetHostToolsCommand struct {
 	Tools []HostToolDefinition `json:"tools"`
@@ -8926,6 +9570,20 @@ func (c Commands) SetHostTools(ctx context.Context, p SetHostToolsCommand) ([]st
 	var out SetHostToolsResult
 	err := c.call(ctx, "set_host_tools", p, 0, &out)
 	return out.ToolNames, err
+}
+
+// HostJobSettleCommand holds the parameters of "host_job_settle".
+type HostJobSettleCommand struct {
+	JobID string `json:"jobId"`
+	// Result delivered to the owning agent; the failure reason when `isError` is true.
+	Text string `json:"text"`
+	// Settle the job as failed.
+	IsError *bool `json:"isError,omitempty"`
+}
+
+// HostJobSettle sends "host_job_settle": Complete a running host background job (see `HostToolResult.background`); its text reaches the owning agent as an async result.
+func (c Commands) HostJobSettle(ctx context.Context, p HostJobSettleCommand) error {
+	return c.call(ctx, "host_job_settle", p, 0, nil)
 }
 
 // SetHostURISchemesCommand holds the parameters of "set_host_uri_schemes".

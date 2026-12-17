@@ -164,6 +164,61 @@
 				"clientOmit": []
 			},
 			{
+				"name": "get_activity",
+				"doc": "Read authoritative session activity.",
+				"params": "GetActivityParams",
+				"result": "SessionActivitySnapshot",
+				"nullable": false,
+				"unwrap": null,
+				"timeoutMs": null,
+				"completion": null,
+				"clientOmit": []
+			},
+			{
+				"name": "get_activity_detail",
+				"doc": "Read an activity item from the specified generation.",
+				"params": "GetActivityDetailParams",
+				"result": "SessionActivityDetail",
+				"nullable": false,
+				"unwrap": null,
+				"timeoutMs": null,
+				"completion": null,
+				"clientOmit": []
+			},
+			{
+				"name": "get_session_recap",
+				"doc": "Read the persisted session recap.",
+				"params": "GetSessionRecapParams",
+				"result": "SessionRecapSnapshot",
+				"nullable": false,
+				"unwrap": null,
+				"timeoutMs": null,
+				"completion": null,
+				"clientOmit": []
+			},
+			{
+				"name": "get_session_skills",
+				"doc": "Read session skill selection and catalog.",
+				"params": "GetSessionSkillsParams",
+				"result": "SessionSkillsCatalogResult",
+				"nullable": false,
+				"unwrap": null,
+				"timeoutMs": null,
+				"completion": null,
+				"clientOmit": []
+			},
+			{
+				"name": "set_session_skills",
+				"doc": "Apply a revision-guarded session skill selection.",
+				"params": "SetSessionSkillsParams",
+				"result": "SessionSkillsState",
+				"nullable": false,
+				"unwrap": null,
+				"timeoutMs": null,
+				"completion": null,
+				"clientOmit": []
+			},
+			{
 				"name": "get_state",
 				"doc": "Snapshot the session state.",
 				"params": null,
@@ -263,12 +318,34 @@
 				"clientOmit": []
 			},
 			{
+				"name": "set_active_tools",
+				"doc": "Restrict the session to the named active tools.",
+				"params": "SetActiveToolsParams",
+				"result": "SetActiveToolsResult",
+				"nullable": false,
+				"unwrap": "toolNames",
+				"timeoutMs": null,
+				"completion": null,
+				"clientOmit": []
+			},
+			{
 				"name": "set_host_tools",
 				"doc": "Replace the host-owned tools the server may call back into.",
 				"params": "SetHostToolsParams",
 				"result": "SetHostToolsResult",
 				"nullable": false,
 				"unwrap": "toolNames",
+				"timeoutMs": null,
+				"completion": null,
+				"clientOmit": []
+			},
+			{
+				"name": "host_job_settle",
+				"doc": "Complete a running host background job (see `HostToolResult.background`); its text reaches the owning agent as an async result.",
+				"params": "HostJobSettleParams",
+				"result": null,
+				"nullable": false,
+				"unwrap": null,
 				"timeoutMs": null,
 				"completion": null,
 				"clientOmit": []
@@ -952,6 +1029,45 @@
 			"x-open": true
 		},
 		"ImageContent": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "image"
+				},
+				"data": {
+					"type": "string",
+					"description": "Base64-encoded image bytes."
+				},
+				"mimeType": {
+					"type": "string"
+				},
+				"detail": {
+					"enum": [
+						"auto",
+						"low",
+						"high",
+						"original"
+					],
+					"type": "string"
+				},
+				"url": {
+					"type": "string"
+				},
+				"providerFile": {
+					"type": "object",
+					"properties": {},
+					"additionalProperties": {}
+				}
+			},
+			"required": [
+				"type",
+				"data",
+				"mimeType"
+			],
+			"description": "Inline image; also the shape hosts send with prompts.",
+			"x-open": true
+		},
+		"BranchImageContent": {
 			"type": "object",
 			"properties": {
 				"type": {
@@ -2461,6 +2577,362 @@
 			],
 			"type": "string"
 		},
+		"ActivityKind": {
+			"enum": [
+				"job",
+				"agent",
+				"service"
+			],
+			"type": "string"
+		},
+		"ActivityStatus": {
+			"enum": [
+				"pending",
+				"running",
+				"completed",
+				"failed",
+				"cancelled",
+				"starting",
+				"ready",
+				"restarting",
+				"stopping",
+				"exited",
+				"aborted"
+			],
+			"type": "string"
+		},
+		"ActivityItem": {
+			"type": "object",
+			"properties": {
+				"id": {
+					"type": "string"
+				},
+				"kind": {
+					"$ref": "#/$defs/ActivityKind"
+				},
+				"label": {
+					"type": "string"
+				},
+				"status": {
+					"$ref": "#/$defs/ActivityStatus"
+				},
+				"startedAt": {
+					"type": "number"
+				},
+				"detailAvailable": {
+					"type": "boolean"
+				},
+				"endedAt": {
+					"type": "number"
+				},
+				"toolCallId": {
+					"type": "string"
+				},
+				"exitCode": {
+					"type": "integer"
+				},
+				"queued": {
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"id",
+				"kind",
+				"label",
+				"status",
+				"startedAt",
+				"detailAvailable"
+			]
+		},
+		"ActivitySourceState": {
+			"type": "object",
+			"properties": {
+				"available": {
+					"type": "boolean"
+				},
+				"error": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"available"
+			]
+		},
+		"ActivitySources": {
+			"type": "object",
+			"properties": {
+				"jobs": {
+					"$ref": "#/$defs/ActivitySourceState"
+				},
+				"agents": {
+					"$ref": "#/$defs/ActivitySourceState"
+				},
+				"services": {
+					"$ref": "#/$defs/ActivitySourceState"
+				}
+			},
+			"required": [
+				"jobs",
+				"agents",
+				"services"
+			]
+		},
+		"SessionActivitySnapshot": {
+			"type": "object",
+			"properties": {
+				"sessionId": {
+					"type": "string"
+				},
+				"generation": {
+					"type": "string"
+				},
+				"observedAt": {
+					"type": "number"
+				},
+				"items": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/ActivityItem"
+					}
+				},
+				"sources": {
+					"$ref": "#/$defs/ActivitySources"
+				}
+			},
+			"required": [
+				"sessionId",
+				"generation",
+				"observedAt",
+				"items",
+				"sources"
+			]
+		},
+		"SessionActivityDetail": {
+			"type": "object",
+			"properties": {
+				"sessionId": {
+					"type": "string"
+				},
+				"generation": {
+					"type": "string"
+				},
+				"kind": {
+					"$ref": "#/$defs/ActivityKind"
+				},
+				"activityId": {
+					"type": "string"
+				},
+				"text": {
+					"type": "string"
+				},
+				"truncated": {
+					"type": "boolean"
+				},
+				"observedAt": {
+					"type": "number"
+				}
+			},
+			"required": [
+				"sessionId",
+				"generation",
+				"kind",
+				"activityId",
+				"text",
+				"truncated",
+				"observedAt"
+			]
+		},
+		"SessionRecap": {
+			"type": "object",
+			"properties": {
+				"id": {
+					"type": "integer"
+				},
+				"text": {
+					"type": "string"
+				},
+				"createdAt": {
+					"type": "number"
+				},
+				"sourceLeafId": {
+					"anyOf": [
+						{
+							"type": "string"
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
+				"stale": {
+					"anyOf": [
+						{
+							"type": "boolean"
+						},
+						{
+							"type": "null"
+						}
+					]
+				}
+			},
+			"required": [
+				"id",
+				"text",
+				"createdAt",
+				"sourceLeafId",
+				"stale"
+			]
+		},
+		"SessionRecapSnapshot": {
+			"type": "object",
+			"properties": {
+				"sessionId": {
+					"type": "string"
+				},
+				"enabled": {
+					"type": "boolean"
+				},
+				"idleSeconds": {
+					"type": "number"
+				},
+				"generating": {
+					"type": "boolean"
+				},
+				"recap": {
+					"anyOf": [
+						{
+							"$ref": "#/$defs/SessionRecap"
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
+				"error": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"sessionId",
+				"enabled",
+				"idleSeconds",
+				"generating",
+				"recap"
+			]
+		},
+		"SessionSkillDescriptor": {
+			"type": "object",
+			"properties": {
+				"id": {
+					"type": "string"
+				},
+				"name": {
+					"type": "string"
+				},
+				"hash": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"id",
+				"name",
+				"hash"
+			]
+		},
+		"SessionSkillCatalogEntry": {
+			"type": "object",
+			"properties": {
+				"id": {
+					"type": "string"
+				},
+				"name": {
+					"type": "string"
+				},
+				"description": {
+					"type": "string"
+				},
+				"status": {
+					"enum": [
+						"available",
+						"changed",
+						"missing"
+					],
+					"type": "string"
+				}
+			},
+			"required": [
+				"id",
+				"name",
+				"description",
+				"status"
+			]
+		},
+		"SessionSkillsState": {
+			"type": "object",
+			"properties": {
+				"sessionId": {
+					"type": "string"
+				},
+				"journalSessionId": {
+					"type": "string"
+				},
+				"revision": {
+					"type": "string"
+				},
+				"selected": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/SessionSkillDescriptor"
+					}
+				},
+				"activeRevision": {
+					"type": "string"
+				},
+				"active": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/SessionSkillDescriptor"
+					}
+				},
+				"pending": {
+					"type": "boolean"
+				},
+				"applying": {
+					"type": "boolean"
+				},
+				"error": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"sessionId",
+				"journalSessionId",
+				"revision",
+				"selected",
+				"activeRevision",
+				"active",
+				"pending",
+				"applying"
+			]
+		},
+		"SessionSkillsCatalogResult": {
+			"type": "object",
+			"properties": {
+				"state": {
+					"$ref": "#/$defs/SessionSkillsState"
+				},
+				"catalog": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/SessionSkillCatalogEntry"
+					}
+				}
+			},
+			"required": [
+				"state",
+				"catalog"
+			]
+		},
 		"TodoItem": {
 			"type": "object",
 			"properties": {
@@ -2916,6 +3388,10 @@
 				"sessionFile": {
 					"type": "string"
 				},
+				"cwd": {
+					"type": "string",
+					"description": "Runtime working directory; differs from the session header's cwd when that directory is missing."
+				},
 				"sessionName": {
 					"type": "string"
 				},
@@ -3072,6 +3548,9 @@
 					],
 					"description": "Loop mode; null when off. `/loop` switches it.",
 					"default": null
+				},
+				"sessionSkills": {
+					"$ref": "#/$defs/SessionSkillsState"
 				}
 			},
 			"required": [
@@ -3566,11 +4045,16 @@
 				},
 				"text": {
 					"type": "string"
+				},
+				"imageCount": {
+					"type": "integer",
+					"minimum": 0
 				}
 			},
 			"required": [
 				"entryId",
-				"text"
+				"text",
+				"imageCount"
 			]
 		},
 		"BranchResult": {
@@ -3579,12 +4063,19 @@
 				"text": {
 					"type": "string"
 				},
+				"images": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/BranchImageContent"
+					}
+				},
 				"cancelled": {
 					"type": "boolean"
 				}
 			},
 			"required": [
 				"text",
+				"images",
 				"cancelled"
 			]
 		},
@@ -3917,6 +4408,15 @@
 				},
 				"sessionFile": {
 					"type": "string"
+				},
+				"parentSessionId": {
+					"type": "string"
+				},
+				"sessionId": {
+					"type": "string"
+				},
+				"startedAt": {
+					"type": "integer"
 				},
 				"progress": {
 					"type": "object",
@@ -4776,6 +5276,21 @@
 				"type"
 			]
 		},
+		"SessionSkillsUpdatedEvent": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "session_skills_updated"
+				},
+				"sessionSkills": {
+					"$ref": "#/$defs/SessionSkillsState"
+				}
+			},
+			"required": [
+				"type",
+				"sessionSkills"
+			]
+		},
 		"ConfigWarningsChangedEvent": {
 			"type": "object",
 			"properties": {
@@ -5104,6 +5619,9 @@
 					"$ref": "#/$defs/ModelChangedEvent"
 				},
 				{
+					"$ref": "#/$defs/SessionSkillsUpdatedEvent"
+				},
+				{
 					"$ref": "#/$defs/ConfigWarningsChangedEvent"
 				},
 				{
@@ -5336,6 +5854,12 @@
 					"type": "string"
 				},
 				"parentToolCallId": {
+					"type": "string"
+				},
+				"parentSessionId": {
+					"type": "string"
+				},
+				"sessionId": {
 					"type": "string"
 				},
 				"detached": {
@@ -6547,6 +7071,24 @@
 			],
 			"description": "Streams partial output of a pending host tool call."
 		},
+		"HostToolBackground": {
+			"type": "object",
+			"properties": {
+				"jobId": {
+					"type": "string",
+					"description": "Job id; a call naming an already registered job fails."
+				},
+				"label": {
+					"type": "string",
+					"description": "Job label shown in job listings and activity."
+				}
+			},
+			"required": [
+				"jobId",
+				"label"
+			],
+			"description": "Background job a successful host tool result starts for the calling agent."
+		},
 		"HostToolResult": {
 			"type": "object",
 			"properties": {
@@ -6561,6 +7103,10 @@
 				},
 				"isError": {
 					"type": "boolean"
+				},
+				"background": {
+					"$ref": "#/$defs/HostToolBackground",
+					"description": "Register a `host` background job owned by the calling agent; the call resolves with `result` at once and `host_job_settle` completes the job. Ignored with `isError`."
 				}
 			},
 			"required": [
@@ -6569,6 +7115,22 @@
 				"result"
 			],
 			"description": "Completes a pending host tool call; `isError` surfaces the content as a tool error."
+		},
+		"HostJobCancelEvent": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "host_job_cancel"
+				},
+				"jobId": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"type",
+				"jobId"
+			],
+			"description": "A host background job was cancelled by the agent's job tools, or a session switch, reset or shutdown, or could not be registered; a later `host_job_settle` for it fails."
 		},
 		"HostUriOperation": {
 			"enum": [
@@ -6870,6 +7432,9 @@
 					"$ref": "#/$defs/RpcFrameErrorEvent"
 				},
 				{
+					"$ref": "#/$defs/HostJobCancelEvent"
+				},
+				{
 					"$ref": "#/$defs/RpcAgentEvent"
 				}
 			],
@@ -6924,6 +7489,9 @@
 					},
 					"description": "Images attached to the message."
 				},
+				"clientMessageId": {
+					"type": "string"
+				},
 				"streamingBehavior": {
 					"$ref": "#/$defs/StreamingBehavior"
 				}
@@ -6944,6 +7512,9 @@
 						"$ref": "#/$defs/ImageContent"
 					},
 					"description": "Images attached to the message."
+				},
+				"clientMessageId": {
+					"type": "string"
 				}
 			},
 			"required": [
@@ -6962,6 +7533,9 @@
 						"$ref": "#/$defs/ImageContent"
 					},
 					"description": "Images attached to the message."
+				},
+				"clientMessageId": {
+					"type": "string"
 				}
 			},
 			"required": [
@@ -7061,6 +7635,92 @@
 					"type": "string"
 				}
 			}
+		},
+		"GetActivityParams": {
+			"type": "object",
+			"properties": {
+				"sessionId": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"sessionId"
+			]
+		},
+		"GetActivityDetailParams": {
+			"type": "object",
+			"properties": {
+				"sessionId": {
+					"type": "string"
+				},
+				"generation": {
+					"type": "string"
+				},
+				"kind": {
+					"$ref": "#/$defs/ActivityKind"
+				},
+				"activityId": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"sessionId",
+				"generation",
+				"kind",
+				"activityId"
+			]
+		},
+		"GetSessionRecapParams": {
+			"type": "object",
+			"properties": {
+				"sessionId": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"sessionId"
+			]
+		},
+		"GetSessionSkillsParams": {
+			"type": "object",
+			"properties": {
+				"sessionId": {
+					"type": "string"
+				},
+				"journalSessionId": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"sessionId",
+				"journalSessionId"
+			]
+		},
+		"SetSessionSkillsParams": {
+			"type": "object",
+			"properties": {
+				"sessionId": {
+					"type": "string"
+				},
+				"journalSessionId": {
+					"type": "string"
+				},
+				"expectedRevision": {
+					"type": "string"
+				},
+				"skillIds": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				}
+			},
+			"required": [
+				"sessionId",
+				"journalSessionId",
+				"expectedRevision",
+				"skillIds"
+			]
 		},
 		"SetFastModeParams": {
 			"type": "object",
@@ -7184,6 +7844,34 @@
 				"todoPhases"
 			]
 		},
+		"SetActiveToolsParams": {
+			"type": "object",
+			"properties": {
+				"toolNames": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				}
+			},
+			"required": [
+				"toolNames"
+			]
+		},
+		"SetActiveToolsResult": {
+			"type": "object",
+			"properties": {
+				"toolNames": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				}
+			},
+			"required": [
+				"toolNames"
+			]
+		},
 		"SetHostToolsParams": {
 			"type": "object",
 			"properties": {
@@ -7210,6 +7898,26 @@
 			},
 			"required": [
 				"toolNames"
+			]
+		},
+		"HostJobSettleParams": {
+			"type": "object",
+			"properties": {
+				"jobId": {
+					"type": "string"
+				},
+				"text": {
+					"type": "string",
+					"description": "Result delivered to the owning agent; the failure reason when `isError` is true."
+				},
+				"isError": {
+					"type": "boolean",
+					"description": "Settle the job as failed."
+				}
+			},
+			"required": [
+				"jobId",
+				"text"
 			]
 		},
 		"SetHostUriSchemesParams": {
