@@ -273,9 +273,10 @@ describe("AgentSession branching", () => {
 			"agent",
 		);
 
+		// Fura fork: branch candidates also report their image counts.
 		expect(session.getUserMessagesForBranching()).toEqual([
-			{ entryId: expect.any(String), text: "first" },
-			{ entryId: skillEntryId, text: "/skill:deploy staging" },
+			{ entryId: expect.any(String), text: "first", imageCount: 0 },
+			{ entryId: skillEntryId, text: "/skill:deploy staging", imageCount: 0 },
 		]);
 		expect(await session.branch(skillEntryId)).toMatchObject({
 			selectedText: "/skill:deploy staging",
@@ -294,5 +295,35 @@ describe("AgentSession branching", () => {
 
 		expect(await session.navigateTree(leafId)).toMatchObject({ editorText: "aborted prompt", cancelled: false });
 		expect(sessionManager.getLeafId()).toBe(parentId);
+	});
+
+	// Fura fork: branch candidates include image-only prompts and report their image counts.
+	it("lists text-only, image-backed, and image-only prompts with exact image counts", async () => {
+		const { session, sessionManager } = harness.create();
+		const detailed: ImageContent = { type: "image", data: "c2Vjb25k", mimeType: "image/jpeg", detail: "high" };
+		const textOnlyId = sessionManager.appendMessage(userMessage("plain text"));
+		const mixedId = sessionManager.appendMessage(
+			userMessage([{ type: "text", text: "two images" }, IMAGE, detailed]),
+		);
+		const imageOnlyId = sessionManager.appendMessage(userMessage([IMAGE]));
+		const skillId = sessionManager.appendCustomMessageEntry(
+			"skill-prompt",
+			[{ type: "text", text: "expanded skill body" }, IMAGE],
+			true,
+			{ name: "deploy", args: "staging" },
+			"user",
+		);
+
+		expect(session.getUserMessagesForBranching()).toEqual([
+			{ entryId: textOnlyId, text: "plain text", imageCount: 0 },
+			{ entryId: mixedId, text: "two images", imageCount: 2 },
+			{ entryId: imageOnlyId, text: "", imageCount: 1 },
+			{ entryId: skillId, text: "/skill:deploy staging", imageCount: 1 },
+		]);
+		expect(await session.branch(mixedId)).toEqual({
+			selectedText: "two images",
+			selectedImages: [IMAGE, detailed],
+			cancelled: false,
+		});
 	});
 });

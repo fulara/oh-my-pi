@@ -130,6 +130,44 @@ describe("AgentSession concurrent prompt dispatch", () => {
 		expect(users[secondIndex]?.steering).toBe(true);
 	});
 
+	// Fura fork: a prompt queued by the pre-dispatch race keeps its client message identity.
+	it.each(["steer", "followUp"] as const)(
+		"retains consumed client identity when preprocessing queues a concurrent %s prompt",
+		async streamingBehavior => {
+			const { session } = create();
+			const consumedIds: (string | undefined)[] = [];
+			session.subscribe(event => {
+				if (event.type === "message_end" && event.message.role === "user") {
+					consumedIds.push(event.message.clientMessageId);
+				}
+			});
+			const first = session.prompt("initial CLI prompt", { streamingBehavior, clientMessageId: "client-first" });
+			const second = session.prompt("typed during preflight", {
+				streamingBehavior,
+				clientMessageId: "client-second",
+			});
+			await expect(Promise.all([first, second])).resolves.toEqual([true, true]);
+			await session.waitForIdle();
+			expect(consumedIds).toEqual(["client-first", "client-second"]);
+			expect(
+				session.sessionManager
+					.getBranch()
+					.flatMap(entry =>
+						entry.type === "message" && entry.message.role === "user" ? [entry.message.clientMessageId] : [],
+					),
+			).toEqual(["client-first", "client-second"]);
+
+			const users = session.messages.filter(message => message.role === "user");
+			const indexOf = (text: string) => users.findIndex(message => JSON.stringify(message.content).includes(text));
+			const firstIndex = indexOf("initial CLI prompt");
+			const secondIndex = indexOf("typed during preflight");
+			expect(firstIndex).toBeGreaterThanOrEqual(0);
+			expect(firstIndex).toBeLessThan(secondIndex);
+			// Steering must interrupt; a follow-up keeps its non-interrupting mode.
+			expect(users[secondIndex]?.steering).toBe(streamingBehavior === "steer" ? true : undefined);
+		},
+	);
+
 	/** Lets a tree navigation drop the prompt `start` begins while preflight awaits the API key. */
 	async function dropPromptByTransition(start: (session: AgentSession) => void) {
 		const manager = SessionManager.inMemory();

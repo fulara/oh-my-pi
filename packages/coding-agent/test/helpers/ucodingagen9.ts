@@ -68,7 +68,8 @@ export function fakeSession(hooks: FakeSessionHooks = {}): FakeSession {
 		agent: { state: { systemPrompt: ["test"] } },
 		model: undefined,
 		extensionRunner: undefined,
-		sessionManager: { appendSessionInit: () => {} },
+		// Fura fork: subagent lifecycle frames carry the child session id.
+		sessionManager: { appendSessionInit: () => {}, getSessionId: () => "test-session" },
 		getActiveToolNames: () => tools,
 		getEnabledToolNames: () => tools,
 		getAllToolNames: () => tools,

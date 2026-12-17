@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import * as fs from "node:fs";
 import * as path from "node:path";
 import { selectRpcEntries } from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-compat";
 import { RpcWordPredictor } from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-mode";
@@ -109,6 +110,7 @@ type RpcFrame = Record<string, unknown>;
  * they cannot steal another command's correlation slot.
  */
 interface RpcServer {
+	cwd: string;
 	send(frame: object): void;
 	sendRaw(line: string): void;
 	next(): Promise<RpcFrame>;
@@ -117,10 +119,12 @@ interface RpcServer {
 
 /**
  * Starts an RPC-mode CLI in a throwaway home.
- * @param sessionArgs CLI flags choosing the session; defaults to no persisted session.
+ * @param sessionArgs CLI flags choosing the session (or, Fura fork, a builder given the temp home); defaults to no persisted session.
  * @returns The server handle.
  */
-async function startRpcServer(sessionArgs: string[] = ["--no-session"]): Promise<RpcServer> {
+async function startRpcServer(
+	sessionArgs: string[] | ((temp: TempDir) => Promise<string[]>) = ["--no-session"],
+): Promise<RpcServer> {
 	const temp = await TempDir.create("rpc-compatible-primitives-");
 	const child = Bun.spawn(
 		[
@@ -131,7 +135,7 @@ async function startRpcServer(sessionArgs: string[] = ["--no-session"]): Promise
 			"--no-extensions",
 			"--no-skills",
 			"--no-tools",
-			...sessionArgs,
+			...(typeof sessionArgs === "function" ? await sessionArgs(temp) : sessionArgs),
 			"--provider",
 			"anthropic",
 			"--model",
@@ -163,6 +167,7 @@ async function startRpcServer(sessionArgs: string[] = ["--no-session"]): Promise
 		void child.stdin.flush();
 	};
 	return {
+		cwd: temp.path(),
 		send: frame => sendRaw(JSON.stringify(frame)),
 		sendRaw,
 		next: async () => {
@@ -398,5 +403,34 @@ describe("RPC Pi-compatible primitives (live server)", () => {
 				accepted: true,
 			}),
 		).toMatchObject(failed("fb-bad", "predict_word_feedback"));
+	}, 60000);
+});
+
+// Fura fork: resuming a session whose recorded cwd is gone runs in the launch directory without rewriting it.
+describe("RPC resume of a session whose recorded directory is missing", () => {
+	test("get_state reports the launch directory as the runtime cwd and the header stays untouched", async () => {
+		let sessionFile = "";
+		let header = "";
+		const server = await startRpcServer(async temp => {
+			sessionFile = temp.join("sessions", "stranded.jsonl");
+			header = JSON.stringify({
+				type: "session",
+				version: 3,
+				id: "stranded-session",
+				timestamp: "2026-01-01T00:00:00.000Z",
+				cwd: temp.join("moved-away"),
+			});
+			await Bun.write(sessionFile, `${header}\n`);
+			return ["--resume", sessionFile];
+		});
+		try {
+			server.send({ type: "get_state", id: "stranded-state" });
+			const state = (await server.next()).data as { sessionId: string; cwd: string };
+			expect(state.sessionId).toBe("stranded-session");
+			expect(fs.realpathSync(state.cwd)).toBe(fs.realpathSync(server.cwd));
+			expect((await Bun.file(sessionFile).text()).split("\n")[0]).toBe(header);
+		} finally {
+			await server.close();
+		}
 	}, 60000);
 });

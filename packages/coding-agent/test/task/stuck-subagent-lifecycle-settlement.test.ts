@@ -139,6 +139,8 @@ describe("subagent lifecycle settlement and running-state accuracy", () => {
 				configuredThinkingLevel: () => undefined,
 				thinkingLevel: undefined,
 				getAdvisorCost: () => 0,
+				// Fura fork: lifecycle start frames carry the subagent's session id.
+				sessionManager: { getSessionId: () => "wake-session" },
 			} as unknown as AgentSession;
 
 			attachIrcWakeTurnMonitor(session, {

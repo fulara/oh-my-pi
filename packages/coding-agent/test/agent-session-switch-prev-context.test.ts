@@ -95,6 +95,24 @@ describe("AgentSession.switchSession", () => {
 		expect(sessionManager.getRecordedCwd()).toBe(recordedCwd);
 	});
 
+	// Fura fork: a session recorded through a symlinked alias of the current project is not a project change.
+	it.each([false, true])("accepts a cwd alias without adopting another project (callback: %s)", async withCallback => {
+		const sourceDir = dir("source");
+		const aliasesDir = dir("aliases");
+		const alias = `${aliasesDir}/project`;
+		fs.symlinkSync(sourceDir, alias, "junction");
+		const { session, sessionManager } = await startSession(sourceDir);
+		const targetFile = await writeSession(alias, aliasesDir);
+		const onCwdChange = vi.fn(async () => false);
+
+		expect(await session.switchSession(targetFile, withCallback ? { onCwdChange } : undefined)).toBe(true);
+
+		expect(onCwdChange).not.toHaveBeenCalled();
+		expect(sessionManager.getSessionFile()).toBe(targetFile);
+		expect(fs.realpathSync(sessionManager.getCwd())).toBe(fs.realpathSync(sourceDir));
+		expect(session.agent.state.messages).toContainEqual(expect.objectContaining({ role: "user", content: "target" }));
+	});
+
 	it("adopts a foreign replica without changing the local cwd", async () => {
 		const { session, sessionManager, sourceDir, targetDir, targetFile } = await crossProject();
 		const extraDir = dir("extra");
