@@ -141,7 +141,8 @@ describe("the idle recap journal", () => {
 		const manager = await open();
 		addTurn(manager);
 		await manager.flush();
-		manager.recordRecap(RECAP);
+		// Fura fork: recaps journal the leaf they summarize.
+		manager.recordRecap(RECAP, manager.getLeafId());
 		await manager.close();
 		const journal = recapsIn(getHistoryDbPath(), manager.getSessionId());
 		const listed = await archiveRecaps(dirs.cwd);
@@ -208,7 +209,7 @@ describe("the idle recap journal of a session with an agent dir of its own", () 
 			let listed: string[];
 			let listedByDefault: string[];
 			try {
-				sessionManager.recordRecap(RECAP);
+				sessionManager.recordRecap(RECAP, sessionManager.getLeafId());
 				listed = await archiveRecaps(dirs.cwd, session.sessionManager);
 				listedByDefault = await archiveRecaps(dirs.cwd);
 			} finally {
@@ -228,7 +229,7 @@ describe("the idle recap journal of a session with an agent dir of its own", () 
 			const sessionFile = sessionManager.getSessionFile();
 			let beforeDelete: string[];
 			try {
-				sessionManager.recordRecap(RECAP);
+				sessionManager.recordRecap(RECAP, sessionManager.getLeafId());
 				beforeDelete = recapsIn(getHistoryDbPath(agentDir), sessionId);
 				// `/delete`: move to a new session, then drop the one it left.
 				await sessionManager.newSession({ drop: true });
@@ -250,7 +251,7 @@ describe("the idle recap journal of a session with an agent dir of its own", () 
 		const sessionFile = sessionManager.getSessionFile();
 		let wholeReads: number | undefined;
 		try {
-			sessionManager.recordRecap(RECAP);
+			sessionManager.recordRecap(RECAP, sessionManager.getLeafId());
 			await sessionManager.newSession({ drop: true });
 			if (sessionFile) {
 				const readText = vi.spyOn(storage, "readText");
@@ -269,7 +270,7 @@ describe("the idle recap journal of a session with an agent dir of its own", () 
 		const sessionFile = sessionManager.getSessionFile();
 		let firstDrop: string | undefined;
 		try {
-			sessionManager.recordRecap(RECAP);
+			sessionManager.recordRecap(RECAP, sessionManager.getLeafId());
 			await sessionManager.newSession({ drop: true });
 			if (sessionFile) {
 				// A locked file keeps the artifacts dir after the transcript is unlinked; `/delete` then retries.
@@ -295,7 +296,7 @@ describe("the idle recap journal of a session with an agent dir of its own", () 
 		const sessionFile = sessionManager.getSessionFile();
 		let beforeDelete: string[];
 		try {
-			sessionManager.recordRecap(RECAP);
+			sessionManager.recordRecap(RECAP, sessionManager.getLeafId());
 			beforeDelete = recapsIn(getHistoryDbPath(agentDir), sessionId);
 			// The TUI host of the SDK session: `/session delete` detaches it onto a new
 			// session, deletes the file it left, and opens the selector (not drawn here).
@@ -334,7 +335,7 @@ describe("the idle recap journal of a session with an agent dir of its own", () 
 		const local = SessionManager.create(dirs.cwd, undefined, new FileSessionStorage());
 		addTurn(local);
 		await local.flush();
-		local.recordRecap(processRecap);
+		local.recordRecap(processRecap, local.getLeafId());
 		const localId = local.getSessionId();
 		await local.close();
 		const { session, sessionManager, dispose } = await scopedSession(new FileSessionStorage());
@@ -342,7 +343,7 @@ describe("the idle recap journal of a session with an agent dir of its own", () 
 		let sessions: ArchiveSession[];
 		let detail: ArchiveSessionDetail;
 		try {
-			sessionManager.recordRecap(RECAP);
+			sessionManager.recordRecap(RECAP, sessionManager.getLeafId());
 			projects = await archive<ArchiveProject[]>({ action: "projects" }, dirs.cwd, session.sessionManager);
 			sessions = await archive<ArchiveSession[]>({ action: "sessions" }, dirs.cwd, session.sessionManager);
 			detail = await archive<ArchiveSessionDetail>(

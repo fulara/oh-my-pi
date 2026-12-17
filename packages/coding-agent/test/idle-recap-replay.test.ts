@@ -66,8 +66,8 @@ function sessionWithRecaps(journalPath?: string): {
 	} finally {
 		setSystemTime();
 	}
-	recordSessionRecap(sessionManager.getSessionId(), root, "first recap", journalPath);
-	recordSessionRecap(sessionManager.getSessionId(), root, "latest recap", journalPath);
+	recordSessionRecap(sessionManager.getSessionId(), root, "first recap", lastId, journalPath);
+	recordSessionRecap(sessionManager.getSessionId(), root, "latest recap", lastId, journalPath);
 	return { sessionManager, firstId, lastId };
 }
 
@@ -87,7 +87,7 @@ describe("idle recap across a transcript replay", () => {
 
 	it("reads the recap from the session's own journal, not the process agent dir's", () => {
 		const { sessionManager } = sessionWithRecaps(path.join(root, "scoped-agent", "history.db"));
-		recordSessionRecap(sessionManager.getSessionId(), root, "default journal recap");
+		recordSessionRecap(sessionManager.getSessionId(), root, "default journal recap", null);
 		const recaps = replayRecaps(sessionManager);
 		expect(recaps).toHaveLength(1);
 		expect(recaps[0]).toContain("latest recap");
