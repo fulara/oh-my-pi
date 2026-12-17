@@ -145,7 +145,6 @@ import {
 } from "@oh-my-pi/pi-utils";
 import { writeArchive } from "@oh-my-pi/pi-utils/ar";
 import { flattenRichText, type RichText, type RichTextPart } from "@oh-my-pi/pi-wire";
-import { normalizePathForComparison } from "@oh-my-pi/pi-utils/dirs";
 import { frameDataBytesBudget, readerIncludesThinking } from "@oh-my-pi/snapcompact";
 import type { AdvisorConfig } from "../advisor/advisor-config-types";
 import {
@@ -10171,6 +10170,11 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		return this.#maintenance.isCompacting;
 	}
 
+	/** Fura fork: a project move holds new input and freezes the session writer. */
+	get isProjectMoveHeld(): boolean {
+		return this.#projectMoveInput !== undefined;
+	}
+
 	/** Whether a manual compaction is pending without blocking turns. */
 	get isBackgroundCompacting(): boolean {
 		return this.#maintenance.isBackgroundCompacting;
@@ -15880,10 +15884,9 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			this.#advisors.reattachRecorderFeeds();
 			advisorRecordersDetached = false;
 			await this.#memory.resetContextForNewTranscript();
-			await this.#reconcileModeAfterTransition();
+			await this.#reconcileSessionAfterSwitch("fork");
 
 			this.#recordActivation();
-			await this.#reconcileSessionAfterSwitch("fork");
 
 			// Emit session_switch event with reason "fork" to hooks
 			if (this.#extensionRunner) {
@@ -16016,6 +16019,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		this.#projectMoveInput = Promise.withResolvers<void>();
 		this.#queueDrainPauseDepth++;
 		this.#idleMaintenance?.refresh();
+		this.#idleRecaps?.refresh();
 	}
 
 	/** In-flight streams and foreground tools finish (or park the *whole* batch); never abort to move. */
@@ -16101,6 +16105,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		}
 		input.resolve();
 		this.#idleMaintenance?.refresh();
+		this.#idleRecaps?.refresh();
 		if (this.#queueDrainPauseDepth === 0) {
 			this.#scheduleIdleQueueDrain();
 			this.#resumeStrandedIrcAsides();
@@ -18150,8 +18155,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			} else {
 				// Compared through the filesystem: a symlink spelling of the same directory is no move (#23311).
 				const previousCwd = normalizePathForComparison(previousSessionState.cwd);
-				const recordedCwdChanged = normalizePathForComparison(recordedCwd) !== previousCwd;
-				if (!options?.onCwdChange && recordedCwdChanged) {
+				if (!options?.onCwdChange && normalizePathForComparison(recordedCwd) !== previousCwd) {
 					throw SESSION_CWD_CHANGE_REJECTED;
 				}
 				if (options?.onCwdChange) {

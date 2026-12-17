@@ -50,6 +50,7 @@ CREATE TABLE IF NOT EXISTS session_recaps (
 	session_id TEXT NOT NULL,
 	cwd TEXT NOT NULL,
 	recap TEXT NOT NULL,
+	source_leaf_id TEXT,
 	created_at INTEGER NOT NULL DEFAULT (CAST(strftime('%s','now') AS INTEGER))
 );
 CREATE INDEX IF NOT EXISTS idx_session_recaps_session ON session_recaps(session_id, created_at);
@@ -76,6 +77,18 @@ INSERT INTO composer_prediction_accepts (offer_id) VALUES (?)
 ON CONFLICT(offer_id) DO NOTHING
 `;
 
+/** Persisted recap timestamps are exposed in Unix milliseconds, including legacy rows. */
+export interface PersistedSessionRecap {
+	id: number;
+	sessionId: string;
+	text: string;
+	createdAt: number;
+	sourceLeafId: string | null;
+}
+
+const RECAP_COLUMNS =
+	"id, session_id AS sessionId, recap AS text, created_at * 1000 AS createdAt, source_leaf_id AS sourceLeafId";
+
 interface SessionIndexHandle {
 	dbPath: string;
 	/** Identity of the file this handle is attached to; the path alone does not identify it after a quarantine. */
@@ -84,6 +97,7 @@ interface SessionIndexHandle {
 	upsertTitle: Statement;
 	selectTitle: Statement;
 	insertRecap: Statement;
+	selectRecap: Statement;
 }
 
 let handle: SessionIndexHandle | undefined;
@@ -96,6 +110,7 @@ function closeHandle(): void {
 		handle.upsertTitle.finalize();
 		handle.selectTitle.finalize();
 		handle.insertRecap.finalize();
+		handle.selectRecap.finalize();
 		handle.db.close();
 	} catch {}
 	handle = undefined;
@@ -121,12 +136,22 @@ function openSessionIndex(journalPath?: string): SessionIndexHandle | undefined 
 
 	if (failedPath === dbPath) return undefined;
 	closeHandle();
+	let db: Database | undefined;
 	try {
 		fs.mkdirSync(path.dirname(dbPath), { recursive: true });
-		const db = new Database(dbPath);
+		db = new Database(dbPath);
 		// Install the busy handler BEFORE any lock-taking statement (see #2421).
 		db.run(`PRAGMA busy_timeout = ${getDbBusyTimeoutMs()}`);
 		db.run(`PRAGMA journal_mode=WAL;\nPRAGMA synchronous=NORMAL;\nPRAGMA foreign_keys=ON;\n${SESSION_INDEX_DDL}`);
+		// Serialize inspection + ALTER across processes sharing history.db. Its
+		// user_version belongs to HistoryStorage and must remain untouched.
+		const connection = db;
+		db.transaction(() => {
+			const columns = connection.query("PRAGMA table_info(session_recaps)").all() as { name: string }[];
+			if (!columns.some(column => column.name === "source_leaf_id")) {
+				connection.run("ALTER TABLE session_recaps ADD COLUMN source_leaf_id TEXT");
+			}
+		}).immediate();
 		handle = {
 			dbPath,
 			identity: sqliteFileIdentity(dbPath),
@@ -139,11 +164,19 @@ ON CONFLICT(session_id) DO UPDATE SET
 	updated_at = excluded.updated_at
 			`),
 			selectTitle: db.prepare("SELECT title FROM session_titles WHERE session_id = ? AND typeof(title) = 'text'"),
-			insertRecap: db.prepare("INSERT INTO session_recaps (session_id, cwd, recap) VALUES (?, ?, ?)"),
+			insertRecap: db.prepare(
+				`INSERT INTO session_recaps (session_id, cwd, recap, source_leaf_id) VALUES (?, ?, ?, ?) RETURNING ${RECAP_COLUMNS}`,
+			),
+			selectRecap: db.prepare(
+				`SELECT ${RECAP_COLUMNS} FROM session_recaps WHERE session_id = ? ORDER BY created_at DESC, id DESC LIMIT 1`,
+			),
 		};
 		failedPath = undefined;
 		return handle;
 	} catch (error) {
+		try {
+			db?.close();
+		} catch {}
 		// A busy store is transient (a peer process holds the lock), so it must
 		// not latch the path as unusable for the rest of the session.
 		if (isSqliteBusyError(error)) return undefined;
@@ -221,16 +254,35 @@ export function lookupSessionTitle(sessionId: string): string | undefined {
 
 /**
  * Append an idle recap to the session's recap journal: the history.db at
- * `journalPath`, else the process agent dir's. Best-effort: a journal
- * failure must never disturb the recap display, so errors are logged and swallowed.
+ * `journalPath`, else the process agent dir's. A failed write never claims a
+ * durable result: errors are logged and the recap display is undisturbed.
  */
-export function recordSessionRecap(sessionId: string, cwd: string, recap: string, journalPath?: string): void {
+export function recordSessionRecap(
+	sessionId: string,
+	cwd: string,
+	recap: string,
+	sourceLeafId: string | null,
+	journalPath?: string,
+): PersistedSessionRecap | undefined {
 	const index = openSessionIndex(journalPath);
-	if (!index) return;
+	if (!index) return undefined;
 	try {
-		index.insertRecap.run(sessionId, cwd, recap);
+		return (index.insertRecap.get(sessionId, cwd, recap, sourceLeafId) as PersistedSessionRecap | null) ?? undefined;
 	} catch (error) {
 		logger.debug("Session recap journal write failed", { sessionId, error: String(error) });
+		return undefined;
+	}
+}
+
+/** Pure persisted lookup. Absence and unavailable storage are distinct outcomes. */
+export function lookupLatestSessionRecap(sessionId: string, journalPath?: string): PersistedSessionRecap | undefined {
+	const index = openSessionIndex(journalPath);
+	if (!index) throw new Error("Session recap storage unavailable");
+	try {
+		return (index.selectRecap.get(sessionId) as PersistedSessionRecap | null) ?? undefined;
+	} catch (error) {
+		logger.debug("Session recap journal read failed", { sessionId, error: String(error) });
+		throw new Error("Session recap storage unavailable");
 	}
 }
 
@@ -382,6 +434,7 @@ interface SalvagedRecap {
 	cwd: unknown;
 	recap: unknown;
 	created_at: unknown;
+	source_leaf_id?: unknown;
 }
 
 function readSalvageable<T extends object>(source: Database, table: string, columns: string): T[] {
@@ -407,7 +460,8 @@ export function salvageSessionIndex(
 		row =>
 			typeof row.session_id === "string" && typeof row.title === "string" && Number.isSafeInteger(row.updated_at),
 	);
-	const recaps = readSalvageable<SalvagedRecap>(source, "session_recaps", "session_id, cwd, recap, created_at").filter(
+	// SELECT * also accepts legacy journals that have no source_leaf_id column.
+	const recaps = readSalvageable<SalvagedRecap>(source, "session_recaps", "*").filter(
 		row =>
 			typeof row.session_id === "string" &&
 			typeof row.cwd === "string" &&
@@ -421,10 +475,16 @@ WHERE excluded.updated_at > session_titles.updated_at
 	`);
 	for (const row of titles) upsertTitle.run(row.session_id as string, row.title as string, row.updated_at as number);
 	using insertRecap = target.prepare(
-		"INSERT INTO session_recaps (session_id, cwd, recap, created_at) VALUES (?, ?, ?, ?)",
+		"INSERT INTO session_recaps (session_id, cwd, recap, created_at, source_leaf_id) VALUES (?, ?, ?, ?, ?)",
 	);
 	for (const row of recaps) {
-		insertRecap.run(row.session_id as string, row.cwd as string, row.recap as string, row.created_at as number);
+		insertRecap.run(
+			row.session_id as string,
+			row.cwd as string,
+			row.recap as string,
+			row.created_at as number,
+			typeof row.source_leaf_id === "string" ? row.source_leaf_id : null,
+		);
 	}
 	return { titles: titles.length, recaps: recaps.length, ...salvagePredictions(source, target) };
 }
