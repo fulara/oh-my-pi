@@ -80,8 +80,11 @@ const DEFAULT_MAX_RUNNING_JOBS = 15;
 /** Abort reason used only when the owning session shuts down the entire manager. */
 export const ASYNC_JOB_MANAGER_SHUTDOWN_REASON = Symbol("AsyncJobManager shutdown");
 
-/** Kind of work a managed job runs; drives job-row badges and delivery labels. */
-export type AsyncJobType = "bash" | "task" | "eval" | "extension";
+/**
+ * Kind of work a managed job runs; drives job-row badges and delivery labels.
+ * `host`: work an RPC host runs on the agent's behalf and settles with `host_job_settle`.
+ */
+export type AsyncJobType = "bash" | "task" | "eval" | "extension" | "host";
 
 export type AsyncJobOrigin = "command" | "shellChild" | "eval";
 export const QUIET_SUCCESS_MS = 1_000;
@@ -227,6 +230,11 @@ export interface AsyncJob {
 	 * legacy tests, SDK consumers without an agent context).
 	 */
 	ownerId?: string;
+	/**
+	 * Logical session captured at registration; owner rebinding never relabels existing jobs. A
+	 * {@link AsyncJobManagerApi.transferJobs} hand-off moves it to the new owner's bound session.
+	 */
+	ownerSessionId?: string;
 	/**
 	 * Registry id of the subagent this job runs (task/tan/vibe jobs). Lets
 	 * job-view code link a job row to its AgentRegistry ref even when the job
@@ -389,6 +397,8 @@ interface AsyncJobDelivery {
 		| "agentOutputPublished"
 		| "latestDetails"
 		| "request"
+		| "ownerSessionId"
+		| "toolCallId"
 	>;
 }
 
@@ -431,6 +441,8 @@ export interface AsyncJobRegisterOptions {
 	slug?: string;
 	/** Registry id of the agent that owns this job; used to scope cancelAll. */
 	ownerId?: string;
+	/** Explicit logical session overrides the owner binding; null means deliberately unproven. */
+	readonly ownerSessionId?: string | null;
 	/** Registry id of the subagent this job runs; see {@link AsyncJob.agentId}. */
 	agentId?: string;
 	onProgress?: (text: string, details?: AsyncJobDetails) => void | Promise<void>;
@@ -636,6 +648,8 @@ export class AsyncJobManager implements AsyncJobManagerApi {
 	readonly #interactive: boolean;
 	readonly #retire = new Map<string, NonNullable<AsyncJobRegisterOptions["onRetire"]>>();
 	readonly #notifySinks = new Map<string, (batch: JobNotify) => void>();
+	readonly #ownerSessions = new Map<string, { sessionId: string }>();
+	readonly #listeners = new Set<(job: AsyncJob) => void>();
 	readonly #deliveries: AsyncJobDelivery[] = [];
 	readonly #inFlightDeliveries: AsyncJobDelivery[] = [];
 	readonly #suppressedDeliveries = new Set<string>();
@@ -811,6 +825,43 @@ export class AsyncJobManager implements AsyncJobManagerApi {
 		else this.#projectHolds.delete(ownerId);
 	}
 
+	/**
+	 * Bind future registrations to a logical session without changing delivery routing.
+	 * A stale disposer cannot clear a newer binding, even to the same session id.
+	 */
+	bindOwnerSession(ownerId: string, sessionId: string): () => void {
+		const binding = { sessionId };
+		this.#ownerSessions.set(ownerId, binding);
+		return () => {
+			if (this.#ownerSessions.get(ownerId) === binding) this.#ownerSessions.delete(ownerId);
+		};
+	}
+
+	/**
+	 * Observe live job changes without watching, consuming, or acknowledging results.
+	 * Notifications are synchronous; copy needed fields before returning. Foreground
+	 * rows are included so consumers must apply their own visibility/ownership scope.
+	 */
+	subscribe(listener: (job: AsyncJob) => void): () => void {
+		this.#listeners.add(listener);
+		return () => {
+			this.#listeners.delete(listener);
+		};
+	}
+
+	#notifyJobChanged(job: AsyncJob): void {
+		for (const listener of this.#listeners) {
+			try {
+				listener(job);
+			} catch (error) {
+				logger.warn("Async job observer failed", {
+					jobId: job.id,
+					error: error instanceof Error ? error.message : String(error),
+				});
+			}
+		}
+	}
+
 	register(type: AsyncJobType, label: string, run: AsyncJobRun, options?: AsyncJobRegisterOptions): string {
 		if (this.#disposed) {
 			throw new Error(options?.parentJob ? RETIRED_SHELL_PARENT : "Async job manager is disposed");
@@ -863,6 +914,11 @@ export class AsyncJobManager implements AsyncJobManagerApi {
 			abortController,
 			promise: Promise.resolve(),
 			ownerId,
+			ownerSessionId:
+				options?.ownerSessionId === null
+					? undefined
+					: (options?.ownerSessionId ??
+						(ownerId === undefined ? undefined : this.#ownerSessions.get(ownerId)?.sessionId)),
 			agentId: options?.agentId,
 			process: options?.process,
 			widgetInputs: options?.widgetInputs,
@@ -875,6 +931,7 @@ export class AsyncJobManager implements AsyncJobManagerApi {
 			job.progressText = text;
 			if (details) job.latestDetails = details;
 			this.#notifyJobsChanged(id);
+			this.#notifyJobChanged(job);
 			if (!options?.onProgress) return;
 			try {
 				await options.onProgress(text, details);
@@ -888,6 +945,7 @@ export class AsyncJobManager implements AsyncJobManagerApi {
 		this.#jobs.set(id, job);
 		this.#evicted.delete(id);
 		if (options?.onRetire) this.#retire.set(id, options.onRetire);
+		this.#notifyJobChanged(job);
 		job.promise = (async () => {
 			try {
 				const outcome = await run({
@@ -898,6 +956,7 @@ export class AsyncJobManager implements AsyncJobManagerApi {
 						if (!job.queued) return;
 						job.queued = false;
 						this.#notifyJobsChanged(id);
+						this.#notifyJobChanged(job);
 					},
 				});
 				if (this.#jobs.get(id) !== job) return;
@@ -910,10 +969,12 @@ export class AsyncJobManager implements AsyncJobManagerApi {
 				}
 				if (job.status === "cancelled") {
 					job.resultText = text;
+					this.#notifyJobChanged(job);
 				} else {
 					job.status = "completed";
 					job.resultText = text;
 					this.#recordAgentReply(job);
+					this.#notifyJobChanged(job);
 					if (job.quietEligible && job.endTime - startTime <= QUIET_SUCCESS_MS) job.quiet = true;
 					else if (!job.deliveryGroup) this.#enqueueDelivery(id, text);
 				}
@@ -926,7 +987,10 @@ export class AsyncJobManager implements AsyncJobManagerApi {
 				if (job.status !== "cancelled") {
 					job.status = "failed";
 					this.#recordAgentReply(job);
+					this.#notifyJobChanged(job);
 					if (!job.deliveryGroup) this.#enqueueDelivery(id, errorText);
+				} else {
+					this.#notifyJobChanged(job);
 				}
 			}
 			// A cancelled job released its wave when it was cancelled.
@@ -1044,6 +1108,7 @@ export class AsyncJobManager implements AsyncJobManagerApi {
 		if (filter && job.ownerId !== filter.ownerId) return false;
 		if (job.status !== "running") return false;
 		job.status = "cancelled";
+		this.#notifyJobChanged(job);
 		job.abortController.abort();
 		this.#notifyJobsChanged(id);
 		if (job.deliveryGroup && !this.#waveOpen(job)) this.#releaseWave(job);
@@ -1085,6 +1150,7 @@ export class AsyncJobManager implements AsyncJobManagerApi {
 		job.foreground = undefined;
 		this.#usedAutoIds.add(jobId);
 		this.#suppressedDeliveries.delete(jobId);
+		this.#notifyJobChanged(job);
 		if (job.status === "completed" || job.status === "failed") {
 			this.#enqueueDelivery(jobId, job.status === "completed" ? (job.resultText ?? "") : (job.errorText ?? ""));
 		}
@@ -1244,11 +1310,17 @@ export class AsyncJobManager implements AsyncJobManagerApi {
 		for (const job of this.#jobs.values()) {
 			if (job.ownerId !== fromOwnerId || job.type !== "bash" || job.foreground || job.status !== "running") continue;
 			job.ownerId = ownerId;
+			// Fura fork: the handed-off job belongs to the new owner's session from now on.
+			job.ownerSessionId = this.#ownerSessions.get(ownerId)?.sessionId;
 			job.quietEligible = false;
 			this.#watchedJobs.delete(job.id);
 			moved.push({ id: job.id, label: job.label, deadlineAt: job.deadlineAt, observeOnly: job.holdsRun === false });
 		}
-		for (const job of moved) this.#notifyJobsChanged(job.id);
+		for (const { id } of moved) {
+			const job = this.#jobs.get(id);
+			if (job) this.#notifyJobChanged(job);
+			this.#notifyJobsChanged(id);
+		}
 		return moved;
 	}
 
@@ -1281,6 +1353,7 @@ export class AsyncJobManager implements AsyncJobManagerApi {
 		for (const job of this.#filterJobs(this.#jobs.values(), filter)) {
 			if (job.status !== "running") continue;
 			job.status = "cancelled";
+			this.#notifyJobChanged(job);
 			job.abortController.abort(reason);
 			this.#notifyJobsChanged(job.id);
 			if (job.deliveryGroup && !this.#waveOpen(job)) this.#releaseWave(job);
@@ -1492,6 +1565,8 @@ export class AsyncJobManager implements AsyncJobManagerApi {
 		this.#notifySinks.clear();
 		this.widgets?.dispose();
 		this.widgets = undefined;
+		this.#ownerSessions.clear();
+		this.#listeners.clear();
 		return jobsSettled && drained;
 	}
 
@@ -1990,6 +2065,8 @@ export class AsyncJobManager implements AsyncJobManagerApi {
 						agentOutputPublished: job.agentOutputPublished,
 						latestDetails: job.latestDetails,
 						request: job.request,
+						ownerSessionId: job.ownerSessionId,
+						toolCallId: job.toolCallId,
 					}
 				: undefined,
 		});
