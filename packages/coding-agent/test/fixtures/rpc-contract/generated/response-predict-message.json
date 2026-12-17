@@ -1,0 +1,12 @@
+{
+  "id": "cmd-predict-message-1",
+  "type": "response",
+  "command": "predict_message",
+  "success": true,
+  "data": {
+    "choices": [
+      "run the tests",
+      "ship it"
+    ]
+  }
+}

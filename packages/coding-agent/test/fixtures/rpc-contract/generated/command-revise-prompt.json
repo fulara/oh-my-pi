@@ -1,0 +1,6 @@
+{
+  "id": "cmd-revise-prompt-1",
+  "type": "revise_prompt",
+  "draft": "fix the retry thing",
+  "instructions": "Make it precise and mention the lock."
+}

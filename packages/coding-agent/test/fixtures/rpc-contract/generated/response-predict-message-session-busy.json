@@ -1,0 +1,8 @@
+{
+  "id": "cmd-predict-message-1",
+  "type": "response",
+  "command": "predict_message",
+  "success": false,
+  "error": "Session is busy",
+  "code": "session_busy"
+}
