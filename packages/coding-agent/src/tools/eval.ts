@@ -529,6 +529,7 @@ export class EvalTool implements AgentTool<typeof evalSchema> {
 				origin: "eval",
 				outputs: runJobOutputs(journal, undefined, ctx?.toolSecrets?.sanitizeText),
 				ownerId: session.getAgentId?.() ?? undefined,
+				ownerSessionId: session.sessionManager?.getSessionId?.() ?? session.getSessionId?.() ?? undefined,
 				foreground: true,
 				intent: session.getToolCallIntent?.(toolCallId),
 				toolCallId,

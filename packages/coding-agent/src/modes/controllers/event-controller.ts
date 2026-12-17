@@ -3,7 +3,7 @@ import type { AssistantMessage, ImageContent, ToolResultMessage } from "@oh-my-p
 import * as AIError from "@oh-my-pi/pi-ai/error";
 import { getStreamingPartialJson } from "@oh-my-pi/pi-ai/utils/block-symbols";
 import { extractProviderRetryHint } from "@oh-my-pi/pi-ai/utils/retry-after";
-import { batch, isSettled, type Signal, signal } from "@oh-my-pi/pi-tui";
+import { batch, isSettled, type Signal, signal, untrack } from "@oh-my-pi/pi-tui";
 import { notifyTerminal } from "@oh-my-pi/pi-tui/driver/session";
 import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
 import { formatDuration, isRecord, logger, sanitizeText } from "@oh-my-pi/pi-utils";
@@ -455,6 +455,7 @@ export class EventController {
 	#retryPending = false;
 	/** Next-message prediction offered as composer ghost text after a completed turn. */
 	readonly composerPrediction: ComposerPredictionController;
+	#disableIdleRecaps?: () => void;
 	// Insertion order is the eviction order when a burst exceeds the live-region cap.
 	#liveIrcCards = new Map<string, { card: IrcCard; timer: NodeJS.Timeout }>();
 	// Most recent `wait` tool block left open by its result (see `displaceable.ts`):
@@ -572,6 +573,10 @@ export class EventController {
 		// vocalizer falls back to mechanical cleanup when unset. Tolerates
 		// partial contexts (tests, minimal embeddings) by wiring null.
 		const session = ctx.session;
+		this.#disableIdleRecaps = session?.enableIdleRecaps?.({
+			canGenerate: () => this.ctx.viewSession === session && !untrack(this.ctx.composer.text).trim(),
+			onRecap: text => this.presentIdleRecap(text),
+		});
 		this.#detachToolApprovalPreviewWaiter = session?.extensionRunner?.setToolApprovalPreviewWaiter(toolCallId =>
 			this.#waitForToolApprovalPreview(toolCallId),
 		);
@@ -664,6 +669,9 @@ export class EventController {
 				this.ctx.showActiveModelNotice();
 				this.ctx.syncComposerState();
 			},
+			session_skills_updated: async () => {
+				this.ctx.statusLine.refresh();
+			},
 			// Header rebuild is owned by InteractiveMode's own session
 			// subscription (mirrors model_changed); nothing to do here.
 			config_warnings_changed: async () => {},
@@ -719,7 +727,10 @@ export class EventController {
 		this.#pendingMessageRestart = false;
 		this.#streamingReveal.stop();
 		this.#toolArgsReveal.stop();
+
 		this.composerPrediction.cancel();
+		this.#disableIdleRecaps?.();
+		this.#disableIdleRecaps = undefined;
 		this.#setTerminalProgress(false);
 		this.#unwatchMainRun?.();
 		this.#unwatchMainRun = undefined;
@@ -1730,6 +1741,7 @@ export class EventController {
 		this.#pinnedError = undefined;
 		this.#restorePinnedErrorInline = true;
 		this.#retryPending = this.ctx.viewSession.isRetrying;
+
 		this.composerPrediction.cancel();
 		this.#clearIrcExpiry();
 		this.#resolveDisplaceablePoll();

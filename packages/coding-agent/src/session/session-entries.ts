@@ -41,6 +41,9 @@ export const COMMITTED_HEAD_CUSTOM_TYPE = "committed-head";
 /** Marks the end of a `/tan` session's inherited history; data is the fork's session ID. */
 export const TAN_FORK_BOUNDARY_CUSTOM_TYPE = "tan-fork-boundary";
 
+/** Reserved metadata namespace for bounded, hash-verified session skill snapshots. */
+export const SESSION_SKILLS_CUSTOM_TYPE = "session-skills";
+
 export type SessionTitleSource = "auto" | "user";
 
 /** Fixed-width first-line slot carrying the mutable current session title. */

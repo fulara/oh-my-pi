@@ -502,7 +502,7 @@ export class TanCommandController {
 						}
 					}
 				},
-				{ ownerId, agentId: cloneId, request: trimmedWork, startTime },
+				{ ownerId, ownerSessionId: parentLocalSessionId, agentId: cloneId, request: trimmedWork, startTime },
 			);
 			card.start(cloneId);
 		} catch (error) {

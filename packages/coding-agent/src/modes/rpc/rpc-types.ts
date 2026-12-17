@@ -23,8 +23,11 @@ import type { WireSessionEvent } from "../../session/loop-end-wire";
 import type { SessionLeaseReport } from "../../session/session-storage";
 import type { RestoredQueuedMessage } from "../../session/agent-session-types";
 import type { CacheWarmingMode } from "../../session/cache-warmer";
+import type { GoalModeState } from "../../goals/state";
 import type { FileEntry, SessionEntry, SessionTreeNode } from "../../session/session-entries";
 import type { UsageLimitState } from "../../session/usage-limit";
+import type { SessionSkillsCatalogResult, SessionSkillsState } from "../../session/session-skills";
+import type { RpcSessionRecapSnapshot } from "../../session/session-recap";
 import type { AvailableSlashCommandSource } from "../../slash-commands/available-commands";
 import type { ConfiguredThinkingLevel } from "../../utils/render-utils";
 import type { AgentProgress } from "../../task/task-details";
@@ -34,7 +37,6 @@ import type { TodoPhase } from "../../tools/details/todo";
 import type { LogoutAccount } from "../view-model/overlays/logout-account-selector";
 import type { LivePhase } from "../view-model/apps/live-visualizer";
 import type { RpcMessagesPage } from "./rpc-messages";
-import type { GoalModeState } from "../../goals/state";
 import type { RpcGoalOp, RpcGoalResult } from "./rpc-goal";
 import type { RpcLoopState } from "./rpc-loop";
 import type { BtwHistoryRecord } from "../../session/btw-history";
@@ -54,11 +56,18 @@ export type RpcCommand =
 	| { id?: string; type: "negotiate_protocol"; protocolVersion: number }
 
 	// Prompting
-	| { id?: string; type: "prompt"; message: string; images?: ImageContent[]; streamingBehavior?: "steer" | "followUp" }
-	| { id?: string; type: "steer"; message: string; images?: ImageContent[] }
-	| { id?: string; type: "follow_up"; message: string; images?: ImageContent[] }
 	| { id?: string; type: "remove_queued_message"; message: string; queue: "steering" | "followUp" }
 	| { id?: string; type: "promote_queued_message"; message: string }
+	| {
+			id?: string;
+			type: "prompt";
+			message: string;
+			images?: ImageContent[];
+			clientMessageId?: string;
+			streamingBehavior?: "steer" | "followUp";
+	  }
+	| { id?: string; type: "steer"; message: string; images?: ImageContent[]; clientMessageId?: string }
+	| { id?: string; type: "follow_up"; message: string; images?: ImageContent[]; clientMessageId?: string }
 	| { id?: string; type: "abort" }
 	| { id?: string; type: "abort_and_prompt"; message: string; images?: ImageContent[] }
 	| { id?: string; type: "abort_and_restore_queue" }
@@ -77,6 +86,25 @@ export type RpcCommand =
 
 	// State
 	| { id?: string; type: "get_state" }
+	| { id?: string; type: "get_activity"; sessionId: string }
+	| {
+			id?: string;
+			type: "get_activity_detail";
+			sessionId: string;
+			generation: string;
+			kind: ActivityItem["kind"];
+			activityId: string;
+	  }
+	| { id?: string; type: "get_session_recap"; sessionId: string }
+	| { id?: string; type: "get_session_skills"; sessionId: string; journalSessionId: string }
+	| {
+			id?: string;
+			type: "set_session_skills";
+			sessionId: string;
+			journalSessionId: string;
+			expectedRevision: string;
+			skillIds: string[];
+	  }
 	| { id?: string; type: "set_fast_mode"; enabled: boolean }
 	| { id?: string; type: "set_slow_mode"; enabled: boolean }
 	| {
@@ -92,6 +120,8 @@ export type RpcCommand =
 	| { id?: string; type: "get_tree" }
 	| { id?: string; type: "set_todos"; phases: TodoPhase[] }
 	| { id?: string; type: "set_host_tools"; tools: RpcHostToolDefinition[] }
+	| { id?: string; type: "host_job_settle"; jobId: string; text: string; isError?: boolean }
+	| { id?: string; type: "set_active_tools"; toolNames: string[] }
 	| { id?: string; type: "set_host_uri_schemes"; schemes: RpcHostUriSchemeDefinition[] }
 	| { id?: string; type: "set_subagent_subscription"; level: RpcSubagentSubscriptionLevel }
 	| { id?: string; type: "set_event_filter"; events: string[] | null; messageUpdates?: RpcMessageUpdates }
@@ -215,6 +245,8 @@ export interface RpcSessionState {
 	continueShortcuts: string[];
 	sessionFile?: string;
 	sessionId: string;
+	/** Runtime working directory; differs from the session header's cwd when that directory is missing. */
+	cwd?: string;
 	sessionName?: string;
 	autoCompactionEnabled: boolean;
 	fastModeEnabled: boolean;
@@ -260,6 +292,7 @@ export interface RpcSessionState {
 	 *  next request), which `remove_queued_message` cannot reach. */
 	queuedMessages: { steering: string[]; followUp: string[]; liveSteered: number };
 	todoPhases: TodoPhase[];
+	sessionSkills?: SessionSkillsState;
 	/** For session dump / export (plain-text parity with /dump). */
 	systemPrompt?: string[];
 	dumpTools?: Array<{ name: string; description: string; parameters: unknown; examples?: readonly ToolExample[] }>;
@@ -269,6 +302,55 @@ export interface RpcSessionState {
 	goal: GoalModeState | null;
 	/** Current loop-mode state; `null` when loop mode is off. */
 	loop: RpcLoopState | null;
+}
+
+export type ActivityStatus =
+	| "pending"
+	| "running"
+	| "completed"
+	| "failed"
+	| "cancelled"
+	| "starting"
+	| "ready"
+	| "restarting"
+	| "stopping"
+	| "exited"
+	| "aborted";
+
+export interface ActivityItem {
+	id: string;
+	kind: "job" | "agent" | "service";
+	label: string;
+	status: ActivityStatus;
+	startedAt: number;
+	endedAt?: number;
+	toolCallId?: string;
+	exitCode?: number;
+	queued?: boolean;
+	detailAvailable: boolean;
+}
+
+export interface ActivitySourceState {
+	available: boolean;
+	error?: string;
+}
+
+export interface SessionActivitySnapshot {
+	sessionId: string;
+	generation: string;
+	observedAt: number;
+	items: ActivityItem[];
+	sources: { jobs: ActivitySourceState; agents: ActivitySourceState; services: ActivitySourceState };
+}
+
+export interface SessionActivityDetail {
+	sessionId: string;
+	generation: string;
+	kind: ActivityItem["kind"];
+	activityId: string;
+	text: string;
+	truncated: boolean;
+	observedAt: number;
 }
 
 export interface RpcAvailableSlashCommand {
@@ -475,6 +557,9 @@ export interface RpcSubagentSnapshot {
 	lastUpdate: number;
 	progress?: AgentProgress;
 	parentToolCallId?: string;
+	parentSessionId?: string;
+	sessionId?: string;
+	startedAt?: number;
 }
 
 export interface RpcSubagentMessagesResult {
@@ -530,6 +615,11 @@ export type RpcResponse =
 
 	// State
 	| { id?: string; type: "response"; command: "get_state"; success: true; data: RpcSessionState }
+	| { id?: string; type: "response"; command: "get_activity"; success: true; data: SessionActivitySnapshot }
+	| { id?: string; type: "response"; command: "get_activity_detail"; success: true; data: SessionActivityDetail }
+	| { id?: string; type: "response"; command: "get_session_recap"; success: true; data: RpcSessionRecapSnapshot }
+	| { id?: string; type: "response"; command: "get_session_skills"; success: true; data: SessionSkillsCatalogResult }
+	| { id?: string; type: "response"; command: "set_session_skills"; success: true; data: SessionSkillsState }
 	| {
 			id?: string;
 			type: "response";
@@ -563,6 +653,8 @@ export type RpcResponse =
 	  }
 	| { id?: string; type: "response"; command: "set_todos"; success: true; data: { todoPhases: TodoPhase[] } }
 	| { id?: string; type: "response"; command: "set_host_tools"; success: true; data: { toolNames: string[] } }
+	| { id?: string; type: "response"; command: "host_job_settle"; success: true }
+	| { id?: string; type: "response"; command: "set_active_tools"; success: true; data: { toolNames: string[] } }
 	| { id?: string; type: "response"; command: "set_host_uri_schemes"; success: true; data: { schemes: string[] } }
 	| {
 			id?: string;
@@ -673,7 +765,13 @@ export type RpcResponse =
 	| { id?: string; type: "response"; command: "get_session_lease"; success: true; data: SessionLeaseReport }
 	| { id?: string; type: "response"; command: "export_html"; success: true; data: { path: string } }
 	| { id?: string; type: "response"; command: "switch_session"; success: true; data: { cancelled: boolean } }
-	| { id?: string; type: "response"; command: "branch"; success: true; data: { text: string; cancelled: boolean } }
+	| {
+			id?: string;
+			type: "response";
+			command: "branch";
+			success: true;
+			data: { text: string; images: ImageContent[]; cancelled: boolean };
+	  }
 	| { id?: string; type: "response"; command: "fork"; success: true; data: { cancelled: boolean } }
 	| { id?: string; type: "response"; command: "navigate_tree"; success: true; data: RpcNavigateTreeResult }
 	| { id?: string; type: "response"; command: "abort_branch_summary"; success: true }
@@ -683,7 +781,7 @@ export type RpcResponse =
 			type: "response";
 			command: "get_branch_messages";
 			success: true;
-			data: { messages: Array<{ entryId: string; text: string }> };
+			data: { messages: Array<{ entryId: string; text: string; imageCount: number }> };
 	  }
 	| {
 			id?: string;
@@ -753,7 +851,15 @@ export type RpcResponse =
 	  }
 
 	// Error response (any command can fail); `code` is an optional machine-readable reason.
-	| { id?: string; type: "response"; command: string; success: false; error: string; code?: string };
+	| {
+			id?: string;
+			type: "response";
+			command: string;
+			success: false;
+			error: string;
+			code?: string;
+			data?: { state: SessionSkillsState };
+	  };
 
 // ============================================================================
 // Side question (/btw) frames (stdout)
@@ -1007,12 +1113,36 @@ export interface RpcHostToolUpdate {
 	partialResult: AgentToolResult<unknown>;
 }
 
+/** Turns a successful host tool result into a background job of the calling agent. */
+export interface RpcHostToolBackground {
+	/** Job id; must not name a job that is already registered. */
+	jobId: string;
+	/** Job label shown in job listings and activity. */
+	label: string;
+}
+
 /** Sent by the host to complete a pending tool call. */
 export interface RpcHostToolResult {
 	type: "host_tool_result";
 	id: string;
 	result: AgentToolResult<unknown>;
 	isError?: boolean;
+	/**
+	 * Registers a `host` background job owned by the calling agent; the call
+	 * resolves with `result` at once and `host_job_settle` delivers the job's
+	 * completion. Ignored when `isError` is true.
+	 */
+	background?: RpcHostToolBackground;
+}
+
+/**
+ * Emitted when a host background job was cancelled by the agent's job tools, or a
+ * session switch, reset or shutdown, or when a valid `background` request could not
+ * be registered.
+ */
+export interface RpcHostJobCancelFrame {
+	type: "host_job_cancel";
+	jobId: string;
 }
 
 // ============================================================================

@@ -553,6 +553,8 @@ export interface PromptOptions {
 	images?: ImageContent[];
 	/** Audio recording attachments. */
 	audios?: AudioContent[];
+	/** Client correlation metadata carried by the actual user message. */
+	clientMessageId?: string;
 	/** Queue behavior while streaming. `"aside"` is non-interrupting — it does not steer/follow-up
 	 *  an in-flight tool batch, injecting at the next step boundary instead (see
 	 *  AgentSession.sendUserMessage's `deliverAs: "aside"`). */
@@ -637,6 +639,8 @@ export interface FollowUpOptions {
 	richText?: readonly RichTextPart[];
 	/** Audio recording attachments. */
 	audios?: AudioContent[];
+	/** Client correlation metadata carried by the actual user message, not synthetic messages. */
+	clientMessageId?: string;
 	/** Enqueue as a hidden developer message instead of a user follow-up. */
 	synthetic?: boolean;
 	/** Whether to expand file-based prompt templates (default: true). */
@@ -653,6 +657,8 @@ export interface SteerOptions {
 	richText?: readonly RichTextPart[];
 	/** Audio recording attachments. */
 	audios?: AudioContent[];
+	/** Client correlation metadata carried by the actual user message. */
+	clientMessageId?: string;
 	/** Explicit billing/initiator attribution. */
 	attribution?: MessageAttribution;
 	/** Called synchronously with the messages pushed onto the steering queue. See {@link PromptOptions.onPromptQueued}. */

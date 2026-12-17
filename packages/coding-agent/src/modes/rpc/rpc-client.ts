@@ -194,6 +194,7 @@ const sessionEventTypes: Record<WireSessionEvent["type"], true> = {
 	thinking_level_changed: true,
 	goal_updated: true,
 	queue_update: true,
+	session_skills_updated: true,
 };
 
 function isRpcResponse(value: unknown): value is RpcResponse {
@@ -1303,9 +1304,9 @@ export class RpcClient {
 
 	/**
 	 * Branch from a specific message.
-	 * @returns Object with `text` (the message text) and `cancelled` (if extension cancelled)
+	 * @returns The selected prompt draft and whether an extension cancelled the branch
 	 */
-	async branch(entryId: string): Promise<{ text: string; cancelled: boolean }> {
+	async branch(entryId: string): Promise<{ text: string; images: ImageContent[]; cancelled: boolean }> {
 		const response = await this.#send({ type: "branch", entryId });
 		return this.#getData(response);
 	}
@@ -1342,9 +1343,10 @@ export class RpcClient {
 	/**
 	 * Get messages available for branching.
 	 */
-	async getBranchMessages(): Promise<Array<{ entryId: string; text: string }>> {
+	async getBranchMessages(): Promise<Array<{ entryId: string; text: string; imageCount: number }>> {
 		const response = await this.#send({ type: "get_branch_messages" });
-		return this.#getData<{ messages: Array<{ entryId: string; text: string }> }>(response).messages;
+		return this.#getData<{ messages: Array<{ entryId: string; text: string; imageCount: number }> }>(response)
+			.messages;
 	}
 
 	/**
@@ -1517,6 +1519,15 @@ export class RpcClient {
 			readsSkillUris: tool.readsSkillUris,
 		}));
 		const response = await this.#send({ type: "set_host_tools", tools: definitions });
+		return this.#getData<{ toolNames: string[] }>(response).toolNames;
+	}
+
+	/**
+	 * Replace the active tool allowlist for the RPC session.
+	 * Changes take effect before the next model call.
+	 */
+	async setActiveTools(toolNames: string[]): Promise<string[]> {
+		const response = await this.#send({ type: "set_active_tools", toolNames });
 		return this.#getData<{ toolNames: string[] }>(response).toolNames;
 	}
 

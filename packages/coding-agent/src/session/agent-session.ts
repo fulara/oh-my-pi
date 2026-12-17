@@ -145,6 +145,7 @@ import {
 } from "@oh-my-pi/pi-utils";
 import { writeArchive } from "@oh-my-pi/pi-utils/ar";
 import { flattenRichText, type RichText, type RichTextPart } from "@oh-my-pi/pi-wire";
+import { normalizePathForComparison } from "@oh-my-pi/pi-utils/dirs";
 import { frameDataBytesBudget, readerIncludesThinking } from "@oh-my-pi/snapcompact";
 import type { AdvisorConfig } from "../advisor/advisor-config-types";
 import {
@@ -460,6 +461,7 @@ import {
 } from "./async-job-delivery";
 import { type AsyncNotifyEntry, type AsyncNotifySource, buildAsyncNotifyBatchMessage } from "./async-notify";
 import { type BashExecuteOptions, BashRunner, type BashRunnerHost, type BashSessionTransition } from "./bash-runner";
+import { type IdleRecapHost, type RpcSessionRecapSnapshot, SessionRecapController } from "./session-recap";
 import {
 	checkpointStartedAtFromEntry,
 	completedRewindFromEntry,
@@ -625,7 +627,12 @@ import type { PersistentThinking } from "./persistent-thinking";
 import { type ObservedPromptCacheEntry, promptCacheStatus } from "./prompt-cache-status";
 import { PromptFollowUps } from "./prompt-follow-ups";
 import type { PromptCacheStatus } from "../modes/view-model/status-line/host";
-import { isUserRequestEntry, userTurnDraft } from "./transcript/transcript-entry";
+import {
+	imageContent,
+	isUserRequestEntry,
+	transcriptEntryMessage,
+	userTurnDraft,
+} from "./transcript/transcript-entry";
 import { carryDraftImageFiles, userTurnForRewind } from "./user-turn-rewind";
 import { titleTextFromSkillPrompt } from "./transcript/skill-title-input";
 import { anonymizeSessionTranscripts } from "./session-anonymizer";
@@ -676,6 +683,13 @@ import {
 	SessionManager,
 } from "./session-manager";
 import { customSessionStorage } from "./session-storage";
+import {
+	SessionSkills,
+	type SessionSkillsApplyRequest,
+	type SessionSkillsCatalogResult,
+	type SessionSkillsIdentity,
+	type SessionSkillsState,
+} from "./session-skills";
 import { SessionMemory, type SessionMemoryHost } from "./session-memory";
 import { lookupSessionTitle } from "./session-index";
 import { buildSessionMetadata } from "./session-metadata";
@@ -705,6 +719,7 @@ import { type IdleDelivery, YieldQueue, yieldQueueStaleMessage } from "./yield-q
 
 export * from "./agent-session-events";
 export * from "./agent-session-types";
+export type * from "./session-skills";
 export type { AdvisorStats, AdvisorStatusOverviewEntry, PerAdvisorStat } from "./session-advisors";
 
 const SESSION_STOP_CONTINUATION_CAP = 8;
@@ -1457,7 +1472,13 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	#settleCallbackFlushes = 0;
 	#commandMetadataChangedListeners: CommandMetadataChangedListener[] = [];
 	#sessionChangeCallbacks = new Set<() => void>();
+	#sessionTransitionListeners = new Set<(phase: "begin" | "end") => void>();
+	#idleRecaps?: SessionRecapController;
 	#observedSessionId: string | undefined;
+	readonly #sessionSkills: SessionSkills;
+	/** Kept until the agent is drained: beginDispose's registry runs before deferred shutdown hooks settle. */
+	#unsubscribeSessionSkills?: () => void;
+	#lastSessionSkillsContextRevision: string | undefined;
 
 	/** Messages queued to be included with the next user prompt as context ("asides"). */
 	#pendingNextTurnMessagesValue: CustomMessage[] = [];
@@ -1919,6 +1940,8 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			resolve?.();
 			// Deliveries held while the transcript was swapped go to whichever session it settled on.
 			this.yieldQueue.requestIdleFlush();
+			this.#notifySessionTransition("end");
+			this.#emit({ type: "session_skills_updated", sessionSkills: this.getSessionSkillsState() });
 		},
 	};
 	#promptSequence = 0;
@@ -2843,6 +2866,27 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		this.#allowSessionModelFallback = config.allowSessionModelFallback === true;
 		this.#disableModelFallback = config.disableModelFallback === true;
 		this.#interactivePrompts = config.interactivePrompts !== false;
+		this.#sessionSkills = new SessionSkills(
+			this.sessionManager,
+			() => ({ sessionId: this.sessionId, journalSessionId: this.sessionManager.getSessionId() }),
+			() => this.skills,
+			() => this.isStreaming,
+			() => this.#sessionTransitionDepth > 0 || this.#isDisposed,
+			state => this.#emit({ type: "session_skills_updated", sessionSkills: state }),
+			text => this.#obfuscateTextForProvider(text) ?? text,
+		);
+		this.#unsubscribeSessionSkills = this.agent.addContextTransform(messages => {
+			const transformed = this.#sessionSkills.capture(messages);
+			const revision = this.#sessionSkills.activeRevision;
+			if (revision !== this.#lastSessionSkillsContextRevision) {
+				if (this.#lastSessionSkillsContextRevision !== undefined || transformed !== messages) {
+					// Fura fork: guidance changes rewrite sent messages: a sanctioned prefix move.
+					this.notePrefixRewrite();
+				}
+				this.#lastSessionSkillsContextRevision = revision;
+			}
+			return transformed;
+		});
 		this.#extensionRoots =
 			config.extensionRoots ??
 			(() => ({
@@ -4097,6 +4141,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	 */
 	refreshIdleMaintenance(): void {
 		this.#idleMaintenance?.refresh();
+		this.#idleRecaps?.refresh();
 	}
 
 	/**
@@ -4430,28 +4475,18 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		this.#sessionBeforeSwitchReconciler = reconciler ?? undefined;
 	}
 
-	#sessionSwitchReconciler: (() => Promise<void>) | undefined;
+	#sessionSwitchReconciler: ((reason: "new" | "resume" | "fork") => Promise<void>) | undefined;
 
-	setSessionSwitchReconciler(reconciler: (() => Promise<void>) | null): void {
+	setSessionSwitchReconciler(reconciler: ((reason: "new" | "resume" | "fork") => Promise<void>) | null): void {
 		this.#sessionSwitchReconciler = reconciler ?? undefined;
 	}
 
-	/**
-	 * Re-anchor mode state to the session a branch or `/new` just minted. Both
-	 * mint a new session id/file, so without this the interactive-mode reconciler
-	 * keeps the previous session's transient mode: a stale vibe owner scope trips
-	 * the guard in `VibeRuntime.#persistModeExit` after a branch (issue #10468),
-	 * and plan/goal mode keeps running in a new session that records no mode
-	 * (issue #14653). Mirrors the reconcile step `switchSession` runs for the same
-	 * reason. Best-effort: a reconcile failure must not roll back an
-	 * otherwise-successful transition.
-	 */
-	async #reconcileModeAfterTransition(): Promise<void> {
+	async #reconcileSessionAfterSwitch(reason: "new" | "resume" | "fork"): Promise<void> {
 		try {
-			await this.#sessionSwitchReconciler?.();
+			await this.#sessionSwitchReconciler?.(reason);
 		} catch (error) {
-			logger.warn("Failed to reconcile session mode after session transition", {
-				sessionFile: this.sessionFile,
+			logger.warn("Failed to reconcile session mode after switch", {
+				targetSessionFile: this.sessionFile,
 				error: String(error),
 			});
 		}
@@ -4924,6 +4959,9 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	async #admitSubmission<T>(work: () => Promise<T>): Promise<T> {
 		while (this.#projectMoveInput) await this.#projectMoveInput.promise;
 		this.#admittedSubmissionCount++;
+		// Admission precedes image/vision and command preprocessing, where the
+		// journal and isStreaming can still describe the previous idle turn.
+		this.#idleRecaps?.invalidate();
 		try {
 			if (this.hasPendingDeferredExtensions) await this.loadDeferredExtensions();
 			return await this.#inLogContext(work);
@@ -5254,6 +5292,11 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 
 	/** Emit an event to all listeners */
 	#emit(event: AgentSessionEvent): void {
+		this.#idleRecaps?.handleEvent(event);
+		// A loop stop settles a pending skill apply whether the run ends or pauses for outside work.
+		if (event.type === "agent_end" || event.type === "agent_pause") {
+			this.#emit({ type: "session_skills_updated", sessionSkills: this.getSessionSkillsState() });
+		}
 		// Listener array is copy-on-write (see `subscribe`), so iterating the
 		// current array is safe against (un)subscribes made by a listener.
 		for (const l of this.#eventListeners) {
@@ -5279,6 +5322,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	#emitRunState(state: "running" | "idle"): void {
 		if (state === "idle") this.#runStartedAt = undefined;
 		else this.#runStartedAt ??= Date.now();
+		if (state === "running") this.#idleRecaps?.invalidate();
 		for (const listener of this.#runStateListeners) {
 			try {
 				listener(state);
@@ -8353,6 +8397,37 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		}
 	}
 
+	/** Explicit host activation; SDK and nested AgentSessions never enable this implicitly. */
+	enableIdleRecaps(host: IdleRecapHost = {}): () => void {
+		this.#idleRecaps ??= new SessionRecapController(this);
+		return this.#idleRecaps.enable({
+			...host,
+			canGenerate: () => !this.#idleMaintenance?.blocksRecap() && (host.canGenerate?.() ?? true),
+		});
+	}
+
+	/** Persisted read only: constructing the passive owner does not arm a timer. */
+	getSessionRecap(): RpcSessionRecapSnapshot {
+		this.#idleRecaps ??= new SessionRecapController(this);
+		return this.#idleRecaps.read();
+	}
+
+	/** Outermost transition barriers, including same-ID changes and failed/cancelled adoption. */
+	subscribeSessionTransition(listener: (phase: "begin" | "end") => void): () => void {
+		this.#sessionTransitionListeners.add(listener);
+		return () => this.#sessionTransitionListeners.delete(listener);
+	}
+
+	#notifySessionTransition(phase: "begin" | "end"): void {
+		for (const listener of this.#sessionTransitionListeners) {
+			try {
+				listener(phase);
+			} catch (error) {
+				logger.warn("AgentSession transition listener threw", { error: String(error) });
+			}
+		}
+	}
+
 	/**
 	 * True while a session identity or transcript transition is still applying or rolling back, or is
 	 * requested and waiting for an earlier one to finish.
@@ -8375,10 +8450,14 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		// Before anything awaits: a reload keeps the session id, so only the transition itself can supersede
 		// a pending idle check or an in-flight recap that belong to the transcript being replaced.
 		this.#idleMaintenance?.invalidate();
+		if (this.#sessionSkills.applying) throw new Error("Session skills Apply is in progress");
 		if (this.#sessionTransitionDepth++ === 0) {
+			this.#sessionSkills.beginTransition();
 			const settled = Promise.withResolvers<void>();
 			this.#sessionTransitionSettled = settled.promise;
 			this.#resolveSessionTransition = settled.resolve;
+			this.#idleRecaps?.invalidate();
+			this.#notifySessionTransition("begin");
 		}
 		return this.#sessionTransitionScope;
 	}
@@ -8729,6 +8808,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		this.#wakeQueueDrainWaiters();
 		for (const dispose of this.#disposers.splice(0)) dispose();
 		if (this.#runActive) this.#closeRun();
+		this.#idleRecaps?.dispose();
 		this.#modelDiscoveryAbortController.abort();
 		this.#queuedMessageDrainBlocked = false;
 		this.#usagePreflightReadyForNextModelCall = false;
@@ -8941,6 +9021,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			this.#cacheWarmer.onRefreshEnd = undefined;
 			this.#cacheWarmer.cancel();
 		}
+		await this.#sessionSkills.waitForApply();
 		this.#recordSessionExit(options.reason ?? "dispose");
 		this.#cancelExitRecorder?.();
 		this.#cancelExitRecorder = undefined;
@@ -9061,6 +9142,8 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		// settles inside it still reaches subscribers (issue #18450); detach now
 		// so events past the deadline are neither forwarded nor persisted.
 		this.#disconnectFromAgent();
+		this.#unsubscribeSessionSkills?.();
+		this.#unsubscribeSessionSkills = undefined;
 		// beginDispose() drained the rest; this catches registrations made during teardown.
 		for (const dispose of this.#disposers.splice(0)) dispose();
 		this.#eventListeners = [];
@@ -9069,6 +9152,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		this.#beforeSessionSwitchListeners.clear();
 		this.#sessionChangeCallbacks.clear();
 		this.#secrets.dispose();
+		this.#sessionTransitionListeners.clear();
 
 		// Event handlers can reopen the append writer while they persist their
 		// terminal message; that pipeline has drained (or hit the deadline).
@@ -9132,6 +9216,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		// flight records nothing.
 		(this.editStore ??= new EditStore()).close();
 		for (const release of this.#retainedMemoryReleases) release();
+		this.#sessionSkills.releaseRetainedEntries();
 	}
 
 	/** Releases deferred TTSR deliveries discarded by a session reset. */
@@ -9165,7 +9250,9 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	}
 
 	freshSession(): FreshSessionResult | undefined {
+		if (this.#sessionSkills.applying) throw new Error("Session skills Apply is in progress");
 		if (this.isStreaming) return undefined;
+		using _transition = this.#beginSessionTransition();
 		const previousSessionId = this.sessionId;
 		const closedProviderSessions = this.#providerSessionState.size;
 		this.#closeAllProviderSessions("fresh session");
@@ -10095,11 +10182,13 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	}
 	/** Omit the current branch's images from model requests without removing them from the transcript. */
 	dropImages(): Promise<{ removed: number; tokensFreed: number }> {
+		this.#idleRecaps?.invalidate();
 		return this.#maintenance.dropImages();
 	}
 
 	/** Reduce the model context on the current branch while keeping the original messages visible. */
 	shake(mode: ShakeMode, opts: SessionShakeOptions = {}): Promise<ShakeResult> {
+		this.#idleRecaps?.invalidate();
 		return this.#inLogContext(() => this.#maintenance.shake(mode, opts));
 	}
 
@@ -10116,6 +10205,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		if (this.#collabReplica) return Promise.reject(new CollabReplicaTurnError());
 		if (this.#projectMoveInput)
 			return this.#projectMoveInput.promise.then(() => this.compact(customInstructions, options));
+		this.#idleRecaps?.invalidate();
 		return this.#inLogContext(() => this.#maintenance.compact(customInstructions, options));
 	}
 
@@ -10175,6 +10265,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		// history; a warm replay racing a slow summary would be paid for nothing.
 		// A streaming session owns a live run whose warming must survive.
 		if (!this.isStreaming && !this.isCompacting) this.#cacheWarmer?.cancel();
+		this.#idleRecaps?.invalidate();
 		await this.#inLogContext(() => this.#maintenance.runIdleCompaction(options));
 	}
 
@@ -11598,6 +11689,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 				onPromptAdmitted: onPromptQueuedAdmitted,
 				preparedInput: input,
 				promptGeneration: queueGeneration,
+				clientMessageId: options?.clientMessageId,
 			});
 			outcome.sessionClaimed = queued;
 			if (!queued) this.#reportDroppedPrompt(typedText, options, followUps);
@@ -11675,6 +11767,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 				prependMessages: prependNotices,
 				rawText: typedText,
 				audios: options?.audios,
+				clientMessageId: options?.clientMessageId,
 				preprocessed: { images: normalizedImages },
 				preparedInput: input,
 				onPromptAdmitted: onPromptQueuedAdmitted,
@@ -11705,6 +11798,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 					role: "user" as const,
 					content: userContent,
 					...(input.richText && { richText: input.richText }),
+					clientMessageId: options?.clientMessageId,
 					attribution: promptAttribution,
 					timestamp: submittedAt,
 				};
@@ -12849,6 +12943,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			audios: options?.audios,
 			rawText: text,
 			onPromptQueued: options?.onPromptQueued,
+			clientMessageId: options?.clientMessageId,
 		});
 		const tracked = preparing.then(
 			() => {},
@@ -12916,6 +13011,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 				audios: options?.audios,
 				rawText: text,
 				onPromptQueued: options?.onPromptQueued,
+				clientMessageId: options?.clientMessageId,
 			});
 			return;
 		}
@@ -13101,6 +13197,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			 * message is not queued, matching prompt()'s idle drop.
 			 */
 			promptGeneration?: number;
+			clientMessageId?: string;
 		},
 	): Promise<boolean> {
 		while (this.#projectMoveInput) await this.#projectMoveInput.promise;
@@ -13112,6 +13209,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		const raw = options?.rawText ?? text;
 		const rawText = this.#providerBoundary.obfuscateText(raw) ?? raw;
 		const preprocessed = options?.preprocessed;
+		const clientMessageId = options?.clientMessageId;
 		// Captured before any await below so the aside branch can detect a
 		// newSession()/switchSession() that completed while image normalization
 		// was in flight and drop a record that would otherwise land in a
@@ -13182,6 +13280,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 				role: "user",
 				content,
 				...(richText && { richText }),
+				clientMessageId,
 				attribution,
 				timestamp: timestamp ?? Date.now(),
 			};
@@ -13207,6 +13306,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			timestamp ?? Date.now(),
 			rawText,
 			richText,
+			clientMessageId,
 		);
 		options?.onPromptQueued?.(queued);
 		options?.onPromptAdmitted?.();
@@ -13231,12 +13331,14 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		timestamp: number,
 		rawText: string,
 		richText?: readonly RichTextPart[],
+		clientMessageId?: string,
 	): AgentMessage[] {
 		this.#allowQueuedMessageDrainRetry();
 		const userMessage: AgentMessage = {
 			role: "user",
 			content,
 			...(richText && { richText }),
+			clientMessageId,
 			...(mode === "steer" && { steering: true }),
 			attribution,
 			timestamp,
@@ -14547,6 +14649,18 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		return this.#tools.findHintVisible;
 	}
 
+	getSessionSkillsState(): SessionSkillsState {
+		return this.#sessionSkills.state();
+	}
+
+	getSessionSkillsCatalog(identity: SessionSkillsIdentity): Promise<SessionSkillsCatalogResult> {
+		return this.#sessionSkills.catalog(identity);
+	}
+
+	setSessionSkills(request: SessionSkillsApplyRequest): Promise<SessionSkillsState> {
+		return this.#sessionSkills.apply(request);
+	}
+
 	/** Skill loading warnings captured by SDK */
 	get skillWarnings(): readonly SkillWarning[] {
 		return this.#tools.skillWarnings;
@@ -15616,7 +15730,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			this.#advisors.resetSessionState();
 			advisorRecordersDetached = false;
 			this.#reconnectToAgent(disconnectGeneration);
-			await this.#reconcileModeAfterTransition();
+			await this.#reconcileSessionAfterSwitch("new");
 			// Drop the process-lifetime context-file cache so the rebuild re-reads
 			// AGENTS.md and friends from disk: the user may have edited them since
 			// the previous session started, and proposeHeadRefresh() re-runs
@@ -15769,6 +15883,8 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			await this.#reconcileModeAfterTransition();
 
 			this.#recordActivation();
+			await this.#reconcileSessionAfterSwitch("fork");
+
 			// Emit session_switch event with reason "fork" to hooks
 			if (this.#extensionRunner) {
 				await this.#extensionRunner.emit({
@@ -16527,6 +16643,8 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	}
 
 	async #applyRewind(report: string, activeMessages?: AgentMessage[], turn?: AgentTurnEndContext): Promise<void> {
+		while (this.#sessionSkills.applying) await this.#sessionSkills.waitForApply();
+		using _transition = this.#beginSessionTransition();
 		const checkpointState = this.#checkpointState;
 		if (!checkpointState) {
 			return;
@@ -16720,6 +16838,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		model: Model | undefined,
 		options?: { restoringSession: boolean; commit?: boolean },
 	): Promise<void> {
+		this.#idleRecaps?.invalidate();
 		const currentModel = this.model;
 		if (!currentModel && !model) return;
 		const isChanging = !routedModelsAreEqual(currentModel, model);
@@ -17059,6 +17178,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	executeBash(command: string, onChunk?: (chunk: string) => void, options?: BashExecuteOptions): Promise<BashResult> {
 		if (this.#projectMoveInput)
 			return this.#projectMoveInput.promise.then(() => this.executeBash(command, onChunk, options));
+		this.#idleRecaps?.invalidate();
 		return this.#bash.executeBash(command, onChunk, options);
 	}
 
@@ -17101,6 +17221,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	): Promise<PythonResult> {
 		if (this.#projectMoveInput)
 			return this.#projectMoveInput.promise.then(() => this.executePython(code, onChunk, options));
+		this.#idleRecaps?.invalidate();
 		return this.#eval.executePython(code, onChunk, options);
 	}
 
@@ -17113,6 +17234,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	 * Track Python work started outside AgentSession.executePython so dispose can await and abort it too.
 	 */
 	trackEvalExecution<T>(execution: Promise<T>, abortController: AbortController): Promise<T> {
+		this.#idleRecaps?.invalidate();
 		return this.#eval.trackExecution(execution, abortController);
 	}
 
@@ -18028,7 +18150,8 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			} else {
 				// Compared through the filesystem: a symlink spelling of the same directory is no move (#23311).
 				const previousCwd = normalizePathForComparison(previousSessionState.cwd);
-				if (!options?.onCwdChange && normalizePathForComparison(recordedCwd) !== previousCwd) {
+				const recordedCwdChanged = normalizePathForComparison(recordedCwd) !== previousCwd;
+				if (!options?.onCwdChange && recordedCwdChanged) {
 					throw SESSION_CWD_CHANGE_REJECTED;
 				}
 				if (options?.onCwdChange) {
@@ -18217,14 +18340,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 				this.#prunedTerminalFailure = undefined;
 			}
 			this.#reconnectToAgent();
-			try {
-				await this.#sessionSwitchReconciler?.();
-			} catch (error) {
-				logger.warn("Failed to reconcile session mode after switch", {
-					targetSessionFile: sessionPath,
-					error: String(error),
-				});
-			}
+			await this.#reconcileSessionAfterSwitch("resume");
 			// Refresh the workspace-roots block to match the resumed session's directory set.
 			// Wrapped so a rebuild failure (e.g. a gate that intentionally fails in tests)
 			// doesn't roll back an otherwise-successful session switch.
@@ -18349,7 +18465,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			this.#advisors.reattachRecorderFeeds();
 			this.#reconnectToAgent();
 			try {
-				await this.#sessionSwitchReconciler?.();
+				await this.#sessionSwitchReconciler?.("resume");
 			} catch (reconcileError) {
 				logger.warn("Failed to reconcile session mode after switch rollback", {
 					targetSessionFile: sessionPath,
@@ -18587,7 +18703,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 
 			this.#advisors.reattachRecorderFeeds();
 			advisorRecordersDetached = false;
-			await this.#reconcileModeAfterTransition();
+			await this.#reconcileSessionAfterSwitch("fork");
 			return true;
 		} finally {
 			if (advisorRecordersDetached) {
@@ -18719,7 +18835,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			this.#advisors.resetSessionState();
 			this.#closeCodexProviderSessionsForHistoryRewrite();
 			advisorRecordersDetached = false;
-			await this.#reconcileModeAfterTransition();
+			await this.#reconcileSessionAfterSwitch("fork");
 
 			return { cancelled: false, sessionFile: this.sessionFile };
 		} finally {
@@ -19215,17 +19331,22 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	/**
 	 * Get all user messages from session for branch selector.
 	 */
-	getUserMessagesForBranching(): Array<{ entryId: string; text: string }> {
+	getUserMessagesForBranching(): Array<{ entryId: string; text: string; imageCount: number }> {
 		const entries = this.sessionManager.getEntries();
-		const result: Array<{ entryId: string; text: string }> = [];
+		const result: Array<{ entryId: string; text: string; imageCount: number }> = [];
 
 		for (const entry of entries) {
 			if (!isTranscriptEntry(entry)) continue;
 			// A user-invoked skill is stored as a custom message; `branch` accepts it, so list it
 			// by its draft (`/skill:name args`) or Edit and Rewind cannot find the prompt.
-			const text = userTurnDraft(entry);
-			if (text) {
-				result.push({ entryId: entry.id, text });
+			const text = userTurnDraft(entry) ?? "";
+			// Fura fork: image-only prompts are branch targets too; `imageCount` lets the client label them.
+			// Counted like rewind restores them: user prompts and user-initiated custom messages (skills).
+			const message = isUserRequestEntry(entry) ? transcriptEntryMessage(entry) : undefined;
+			const imageCount =
+				message?.role === "user" || message?.role === "custom" ? imageContent(message.content).length : 0;
+			if (text || imageCount > 0) {
+				result.push({ entryId: entry.id, text, imageCount });
 			}
 		}
 

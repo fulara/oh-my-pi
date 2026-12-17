@@ -11,7 +11,7 @@
  * - Prompt completion: one `prompt_result` per accepted prompt, correlated by the command `id`
  * - Extension UI: Extension UI requests are emitted, client responds with extension_ui_response
  */
-import * as fs from "node:fs";
+import { createWriteStream } from "node:fs";
 import * as path from "node:path";
 import { type AgentMessage, ThinkingLevel } from "@oh-my-pi/pi-agent-core";
 import type { ImageContent, Model } from "@oh-my-pi/pi-ai";
@@ -80,6 +80,7 @@ import {
 import { probeSessionLeases } from "../../session/session-storage";
 import { USER_INTERRUPT_LABEL } from "../../session/messages";
 import { createSkillPromptMessage } from "../skill-command";
+import { enableRpcSessionRecaps, readRpcSessionRecap } from "../../session/session-recap";
 import { executeAcpBuiltinSlashCommand } from "../../slash-commands/acp-builtins";
 import { buildAvailableSlashCommands } from "../../slash-commands/available-commands";
 import type { SlashCommandHostFeature } from "../../slash-commands/types";
@@ -90,13 +91,13 @@ import { canTurnThinkingOff } from "../../thinking/levels";
 import { defaultLoadModeForToolName } from "../../tools/essential-tools";
 import type { EventBus } from "../../utils/event-bus";
 import { selectRpcEntries } from "./rpc-compat";
-import { calculateTokensPerSecond } from "../../utils/token-rate";
 import {
 	formatPersistenceDurabilityFailure,
 	formatPersistenceFailure,
 	formatPersistenceNotice,
 	writeStderrLineFlushed,
 } from "../persistence-failure";
+import { calculateTokensPerSecond } from "../../utils/token-rate";
 import { initializeExtensions } from "../runtime-init";
 import { cfgBtwInject, cfgContinueShortcuts, cfgSpellingAutocomplete } from "../settings";
 import { isRpcHostToolResult, isRpcHostToolUpdate, RpcHostToolBridge } from "./host-tools";
@@ -108,6 +109,7 @@ import { RpcBtwController } from "./rpc-btw";
 import { RpcGoalController } from "./rpc-goal";
 import { RpcLoopController } from "./rpc-loop";
 import { RpcPlanController } from "./rpc-plan";
+import { RpcHostJobs } from "./rpc-host-jobs";
 import { DEFAULT_MODEL_PICKER_LIMIT, RpcModelPicker } from "./rpc-model-picker";
 import { RpcDictationBridge, type RpcDictationControllerFactory } from "./rpc-dictation";
 import { RpcLiveBridge, type RpcLiveSessionFactory } from "./rpc-live";
@@ -126,6 +128,7 @@ import {
 	resolveOwnedLiveSubagent,
 	resolveOwnedRunningSubagent,
 } from "./rpc-subagents";
+import { RpcActivity } from "./rpc-activity";
 import type {
 	RpcAbortAndRestoreQueueResult,
 	RpcCommand,
@@ -284,7 +287,7 @@ export type RpcQueueModeCommand = Extract<
 export type RpcSessionChangeResult =
 	| { type: "new_session"; data: { cancelled: boolean } }
 	| { type: "switch_session"; data: { cancelled: boolean } }
-	| { type: "branch"; data: { text: string; cancelled: boolean } }
+	| { type: "branch"; data: { text: string; images: ImageContent[]; cancelled: boolean } }
 	| { type: "fork"; data: { cancelled: boolean } };
 
 export type RpcSessionChangeSession = Pick<AgentSession, "newSession" | "switchSession" | "branch" | "fork">;
@@ -329,15 +332,21 @@ export async function runRpcSkillCommand(
 	onPromptAdmitted?: () => void,
 	images?: ImageContent[],
 	onPromptQueued?: (queued: readonly AgentMessage[]) => void,
+	clientMessageId?: string,
 ): Promise<boolean> {
 	const built = prebuilt ?? (await session.buildUserSkillPrompt(invocation.skill, invocation));
-	return session.promptCustomMessage(createSkillPromptMessage(built, images), {
-		streamingBehavior,
-		queueChipText: built.details.prompt,
-		onPromptAdmitted,
-		onPromptQueued,
-		throwOnDrop: true,
-	});
+	const message = createSkillPromptMessage(built, images);
+	return session.promptCustomMessage(
+		// Fura fork: runtime correlation always replaces any identity carried by the prebuilt prompt.
+		{ ...message, details: { ...message.details, clientMessageId } },
+		{
+			streamingBehavior,
+			queueChipText: built.details.prompt,
+			onPromptAdmitted,
+			onPromptQueued,
+			throwOnDrop: true,
+		},
+	);
 }
 
 /**
@@ -377,11 +386,12 @@ export async function dispatchRpcSkillPrompt(input: {
 	ticket: RpcPromptTicket;
 	session: RpcSkillCommandSession;
 	message: string;
+	clientMessageId?: string;
+	images?: ImageContent[];
 	streamingBehavior: "steer" | "followUp" | undefined;
 	results: RpcPromptResults;
 	onError: (error: Error) => void;
 	extensionUserMessageTracker: RpcExtensionUserMessageTracker;
-	images?: ImageContent[];
 	isCurrent?: () => boolean | Promise<boolean>;
 	/** Lets a loop waiting for its prompt take this skill invocation (see `RpcLoopController.capture`). */
 	loopCapture?: (
@@ -415,6 +425,7 @@ export async function dispatchRpcSkillPrompt(input: {
 					},
 					input.images,
 					queued => input.results.queued(input.ticket, queued, giveBack),
+					input.clientMessageId,
 				);
 			return input.loopCapture ? input.loopCapture(input.message, start) : start();
 		},
@@ -1007,7 +1018,10 @@ export async function handleRpcSessionChange(
 		case "branch": {
 			const result = await session.branch(command.entryId);
 			if (!result.cancelled) subagentRegistry?.clear();
-			return { type: "branch", data: { text: result.selectedText, cancelled: result.cancelled } };
+			return {
+				type: "branch",
+				data: { text: result.selectedText, images: result.selectedImages, cancelled: result.cancelled },
+			};
 		}
 
 		case "fork": {
@@ -1277,6 +1291,35 @@ export function requestRpcSelect(
 		},
 		response => parseValueDialogResponse(response, dialogOptions),
 	);
+}
+
+/** Fura fork: `set_active_tools` answers with the active set after upstream filtering. */
+export function createFuraRpcRuntime(session: AgentSession): {
+	handleCommand(command: RpcCommand): Promise<RpcResponse | undefined>;
+} {
+	const handleCommand = async (command: RpcCommand): Promise<RpcResponse | undefined> => {
+		if (command.type !== "set_active_tools") return undefined;
+		try {
+			await session.setActiveToolsByName(command.toolNames);
+			return {
+				id: command.id,
+				type: "response",
+				command: "set_active_tools",
+				success: true,
+				data: { toolNames: session.getActiveToolNames() },
+			};
+		} catch (error) {
+			return {
+				id: command.id,
+				type: "response",
+				command: command.type,
+				success: false,
+				error: error instanceof Error ? error.message : String(error),
+			};
+		}
+	};
+
+	return { handleCommand };
 }
 
 /** Sends an RPC input request, passing optional secret masking and timeout metadata. */
@@ -1753,6 +1796,7 @@ export interface RpcModeOptions {
 	createDictationController?: RpcDictationControllerFactory;
 	/** The session's MCP manager, so `/mcp` builtins resolve and reconnect live servers. */
 	mcpManager?: MCPManager;
+	enableRecaps?: boolean;
 }
 
 /**
@@ -1777,15 +1821,18 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 	process.env.PI_NOTIFICATIONS = "off";
 
 	const frameEncoder = new RpcFrameEncoder();
+	let protocolV2Enabled = false;
 	// Bun on Windows writes a piped process.stdout with a blocking WriteFile on the
 	// JS thread and never reports backpressure, so a client that stops reading
 	// stdout froze the whole worker, stdin reader included. An fd write stream
 	// writes from the threadpool and reports backpressure, letting the writer spool.
-	const stdout = process.platform === "win32" ? fs.createWriteStream("", { fd: 1, autoClose: false }) : process.stdout;
+	const stdout = process.platform === "win32" ? createWriteStream("", { fd: 1, autoClose: false }) : process.stdout;
 	// The writer can fail before the bridge is constructed.
 	let dictationBridge: RpcDictationBridge | undefined = undefined;
 	const outputWriter = new RpcOutputWriter(stdout, failure => {
 		logger.error("RPC output delivery failed", { error: String(failure) });
+		// Fura fork: stdout is what failed, so tell the host on stderr why the process exits with code 1.
+		process.stderr.write(`RPC output delivery failed: ${failure.message}\n`);
 		dictationBridge?.dispose();
 		void session
 			.dispose()
@@ -1807,8 +1854,10 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 		const delta = streamDeltaOf(obj, encodeFrames);
 		if (delta) outputWriter.writeDelta(delta);
 		else outputWriter.write(frameEncoder.encodeFrames(obj));
-		if (isRecord(obj) && obj.type === "response" && obj.command === "negotiate_protocol" && obj.success === true)
+		if (isRecord(obj) && obj.type === "response" && obj.command === "negotiate_protocol" && obj.success === true) {
 			frameEncoder.setProtocolVersion(2);
+			protocolV2Enabled = true;
+		}
 	};
 	const emitRpcTitles = shouldEmitRpcTitles();
 
@@ -1894,7 +1943,10 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 		loopController.checkSession();
 		await planController.reconcileSessionSwitch();
 	});
-	const hostToolBridge = new RpcHostToolBridge(output);
+	const hostJobs = new RpcHostJobs(session, output);
+	const hostToolBridge = new RpcHostToolBridge(output, (background, toolCallId) =>
+		hostJobs.start(background, toolCallId),
+	);
 	const hostUriBridge = new RpcHostUriBridge(output);
 	// Live frames go straight to `output`, so `set_event_filter` (session events only) never drops them.
 	const liveBridge = new RpcLiveBridge(session, output, createLiveSession);
@@ -1938,6 +1990,9 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 		}
 	};
 	const subagentRegistry = subagentEventBus ? new RpcSubagentRegistry(subagentEventBus, output) : undefined;
+	const activity = new RpcActivity(session, subagentRegistry);
+	const disableRecaps = options.enableRecaps ? enableRpcSessionRecaps(session) : undefined;
+	const furaRuntime = createFuraRpcRuntime(session);
 
 	// Shutdown request flag (wrapped in object to allow mutation with const)
 	const shutdownState = { requested: false };
@@ -2270,6 +2325,9 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 	 * rejection with no latched store failure still surfaces to the caller.
 	 */
 	const disposeAndExit = async (): Promise<never> => {
+		activity.dispose();
+		disableRecaps?.();
+		subagentRegistry?.dispose();
 		try {
 			// The process ends regardless; report an unsaved side answer instead of skipping dispose.
 			await btw.close().catch(btwError => {
@@ -2353,6 +2411,7 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 			try {
 				// The client's user is attending: peers this instance is talking to get a fresh wake budget.
 				if (text.trim() || images?.length) agentMesh()?.noteUserInput();
+				const clientMessageId = "clientMessageId" in command ? command.clientMessageId : undefined;
 				const runner = session.extensionRunner;
 				if (runner?.hasHandlers("input")) {
 					const result = await runner.emitInput(text, images, "rpc");
@@ -2364,11 +2423,11 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 				if (!(await isCurrent())) return "cancelled";
 				if (!text.trim() && !images?.length) return "local";
 				if (command.type === "steer") {
-					await session.steer(text, images);
+					await session.steer(text, images, { clientMessageId });
 					return "admitted";
 				}
 				if (command.type === "follow_up") {
-					await session.followUp(text, images);
+					await session.followUp(text, images, { clientMessageId });
 					return "admitted";
 				}
 				if (command.type === "prompt") {
@@ -2381,6 +2440,7 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 							ticket: promptTicket,
 							session,
 							message: text,
+							clientMessageId,
 							streamingBehavior,
 							results: promptResults,
 							onError: onPromptError(command.id, "prompt"),
@@ -2495,6 +2555,7 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 						loopController.capture(text, (onPromptReachedAgent, giveBack) =>
 							session.prompt(text, {
 								images,
+								clientMessageId,
 								typedText,
 								...(command.type === "prompt" ? { streamingBehavior: command.streamingBehavior } : {}),
 								onPromptAdmitted,
@@ -2527,6 +2588,8 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 	// Handle a single command
 	const handleCommandImpl = async (command: RpcCommand): Promise<RpcResponse> => {
 		const id = command.id;
+		const furaResponse = await furaRuntime.handleCommand(command);
+		if (furaResponse) return furaResponse;
 
 		switch (command.type) {
 			case "negotiate_protocol": {
@@ -2854,6 +2917,7 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 					continueShortcuts: [...cfgContinueShortcuts.get(session.settings)],
 					sessionFile: session.sessionFile,
 					sessionId: session.sessionManager.getSessionId(),
+					cwd: session.sessionManager.getCwd(),
 					sessionName: session.sessionName,
 					autoCompactionEnabled: session.autoCompactionEnabled,
 					queuedMessageCount: session.queuedMessageCount,
@@ -2889,6 +2953,7 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 						? advisorOverview.advisors.map(({ name, status, model }) => ({ name, status, model }))
 						: [],
 					messageCount: session.messages.length,
+					sessionSkills: session.getSessionSkillsState(),
 					systemPrompt: session.systemPrompt,
 					dumpTools: session.agent.state.tools.map(tool => ({
 						name: tool.name,
@@ -2901,6 +2966,39 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 					loop: loopController.state,
 				};
 				return success(id, "get_state", state);
+			}
+
+			case "get_activity":
+				return success(id, command.type, await activity.snapshot(command.sessionId));
+
+			case "get_activity_detail":
+				return success(
+					id,
+					command.type,
+					await activity.detail(command.sessionId, command.generation, command.kind, command.activityId),
+				);
+
+			case "get_session_recap":
+				return success(id, command.type, readRpcSessionRecap(session, command.sessionId));
+
+			case "get_session_skills":
+			case "set_session_skills": {
+				try {
+					const data =
+						command.type === "get_session_skills"
+							? await session.getSessionSkillsCatalog(command)
+							: await session.setSessionSkills(command);
+					return success(id, command.type, data);
+				} catch (cause) {
+					return {
+						id,
+						type: "response",
+						command: command.type,
+						success: false,
+						error: cause instanceof Error ? cause.message : String(cause),
+						data: { state: session.getSessionSkillsState() },
+					};
+				}
 			}
 
 			case "set_fast_mode": {
@@ -2975,6 +3073,18 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 				const rpcTools = hostToolBridge.setTools(tools);
 				await session.refreshRpcHostTools(rpcTools);
 				return success(id, "set_host_tools", { toolNames: tools.map(tool => tool.name) });
+			}
+
+			case "host_job_settle": {
+				if (typeof command.jobId !== "string" || typeof command.text !== "string") {
+					return error(id, "host_job_settle", "host_job_settle requires string jobId and text");
+				}
+				try {
+					hostJobs.settle(command.jobId, command.text, command.isError === true);
+				} catch (err) {
+					return error(id, "host_job_settle", err instanceof Error ? err.message : String(err));
+				}
+				return success(id, "host_job_settle");
 			}
 
 			case "live_start":
@@ -3345,7 +3455,7 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 								leafId: session.sessionManager.getLeafId(),
 								messageCount: messages.length,
 							},
-							{ cursor: command.cursor, limit: command.limit },
+							{ cursor: command.cursor, limit: command.limit, elideOversizedMessages: !protocolV2Enabled },
 						),
 					);
 				} catch (pageError) {
@@ -3574,6 +3684,8 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 
 	// stdin closed — RPC client is gone. Fail pending side-channel requests
 	// first so active/queued commands can settle, then drain accepted work.
+	activity.dispose();
+	disableRecaps?.();
 	pendingExtensionRequests.rejectAll("RPC client disconnected before extension UI response completed");
 	hostToolBridge.close("RPC client disconnected before host tool execution completed");
 	hostUriBridge.clear("RPC client disconnected before host URI request completed");

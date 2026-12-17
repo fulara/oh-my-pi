@@ -37,6 +37,7 @@ async function coordinatorFor(runtime: SlashCommandRuntime): Promise<SecurityCoo
 		activeModel: runtime.session.model,
 		sessionId: runtime.session.sessionId,
 		rootSessionId: runtime.session.getSpawnRootSessionId(),
+		ownerSessionId: runtime.session.sessionManager.getSessionId(),
 		agentId: runtime.session.getAgentId(),
 		asyncJobManager: runtime.session.asyncJobManager,
 	});

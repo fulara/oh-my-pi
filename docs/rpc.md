@@ -34,6 +34,8 @@ Behavior notes:
 - Extension startup (`session_start`) runs after `ready`. While it runs, only `extension_ui_response` (an extension may be waiting on a dialog) and `set_ask_dialog` are handled; every other valid frame is read and waits, in order, until startup finishes (a malformed line still gets its `parse` failure at once). If stdin closes during startup, dialogs the extension awaits are rejected so startup can finish.
 - When stdin closes, pending extension UI, host-tool, and host-URI requests are rejected; accepted commands are drained, the session is disposed, pending stdout is delivered, and normal shutdown exits with code `0`. A session-persistence failure still latched at disposal exits with code `1` after delivering its `notice` frame.
 - Responses/events are written as one JSON object per line.
+- RPC does not restore legacy `plan` or `plan_paused` journal modes. Resumed sessions use ordinary tool and context policy; existing plan artifacts and journal entries are left unchanged. Native interactive planning remains available outside RPC.
+- The former browser-only Plan and Goal Mode commands are unsupported and receive the normal `Unknown command` failure. RPC state has no browser mode projections or plan-review notification. Native `goal` commands, the `goal` state field, and upstream Goal journal restoration remain unchanged; browser-specific restoration no longer reactivates paused goals.
 
 ## Transport and Framing
 
@@ -89,7 +91,7 @@ Clients MUST keep reading stdout, including after closing stdin. Normal EOF and 
 2. `RpcResponse` (`{ type: "response", ... }`)
 3. `AgentSessionEvent` objects (`agent_start`, `message_update`, etc.)
 4. `RpcExtensionUIRequest` (`{ type: "extension_ui_request", ... }`)
-5. Host tool requests/cancellations (`host_tool_call`, `host_tool_cancel`)
+5. Host tool requests/cancellations (`host_tool_call`, `host_tool_cancel`) and host background job cancellations (`host_job_cancel`)
 6. Host URI requests/cancellations (`host_uri_request`, `host_uri_cancel`)
 7. Extension errors (`{ type: "extension_error", extensionPath, event, error }`)
 8. Available-commands updates (`{ type: "available_commands_update", commands }`), emitted at startup and whenever command metadata changes
@@ -131,11 +133,11 @@ Important edge behavior from runtime:
 
 ### Prompting
 
-- `{ id?, type: "prompt", message: string, images?: ImageContent[], streamingBehavior?: "steer" | "followUp" }`
-- `{ id?, type: "steer", message: string, images?: ImageContent[] }`
-- `{ id?, type: "follow_up", message: string, images?: ImageContent[] }`
 - `{ id?, type: "remove_queued_message", message: string, queue: "steering" | "followUp" }`
 - `{ id?, type: "promote_queued_message", message: string }`
+- `{ id?, type: "prompt", message: string, images?: ImageContent[], streamingBehavior?: "steer" | "followUp", clientMessageId?: string }`
+- `{ id?, type: "steer", message: string, images?: ImageContent[], clientMessageId?: string }`
+- `{ id?, type: "follow_up", message: string, images?: ImageContent[], clientMessageId?: string }`
 - `{ id?, type: "abort" }`
 - `{ id?, type: "abort_and_prompt", message: string, images?: ImageContent[] }`
 - `{ id?, type: "abort_and_restore_queue" }`
@@ -144,6 +146,26 @@ Important edge behavior from runtime:
 - `{ id?, type: "new_session", parentSession?: string, sessionId?: string }` — `sessionId` names the new session in place of a minted ID: a lowercase UUID that no saved or running session carries, else the request fails and the current session stays. Launch with `--session-id <uuid>` to name the first session.
 - `{ id?, type: "clear_context" }` — clears the conversation in place like the TUI's `/clear`: session ID, title, model, settings and transcript file are kept, a reset boundary is appended, and extensions receive `session_clear`. On success, earlier queued input does not run in the cleared conversation and outstanding prompts settle. Returns `{ droppedCount }`; fails with `session_busy` while a response streams or a foreground bash/eval runs.
 - `{ id?, type: "open_session", sessionDir?: string, sessionId?: string, provider?: string, modelId?: string }`
+
+`clientMessageId` is persistent submission correlation, separate from response `id`.
+Use a fresh unique value for each submission, even when its content is identical.
+Actual user messages retain it through preprocessing, queues, `message_start` /
+`message_end`, and persisted history. User-invoked skills instead retain it in
+`details.clientMessageId` on their visible, user-attributed `custom` / `skill-prompt`
+message. It is metadata, not provider prompt text.
+
+Explicit `/skill:name` invocations retain `images` as image content blocks alongside
+the expanded text. Original typed input remains metadata, not a second provider message.
+Their images are also addressable through `attachment://N`, in original order.
+The resolver uses the latest image-bearing ordinary user/developer message or
+visible user-attributed skill prompt; hidden and agent-attributed custom content
+does not replace those attachments.
+
+An acknowledgement accepts dispatch/enqueue; it does not prove consumption.
+A matching message event/history entry proves acceptance into conversation context,
+not that a provider successfully used it. Local-only commands may produce no such
+message; use their explicit completion/error response rather than guessing from
+activity, text, or aggregate queue counts.
 
 ### Protocol
 
@@ -161,6 +183,7 @@ Important edge behavior from runtime:
 - `{ id?, type: "get_tree" }`
 - `{ id?, type: "set_todos", phases: TodoPhase[] }`
 - `{ id?, type: "set_host_tools", tools: RpcHostToolDefinition[] }`
+- `{ id?, type: "host_job_settle", jobId: string, text: string, isError?: boolean }`
 - `{ id?, type: "set_host_uri_schemes", schemes: RpcHostUriSchemeDefinition[] }`
 - `{ id?, type: "set_subagent_subscription", level: "off" | "progress" | "events" }`
 - `{ id?, type: "set_event_filter", events: string[] | null, messageUpdates?: "full" | "delta" }`
@@ -168,6 +191,46 @@ Important edge behavior from runtime:
 - `{ id?, type: "get_subagent_messages", subagentId?: string, sessionFile?: string, fromByte?: number }`
 - `{ id?, type: "cancel_subagent", subagentId: string }`
 - `{ id?, type: "steer_subagent", subagentId: string, message: string }`
+
+### Session skills
+
+- `{ id?, type: "get_session_skills", sessionId: string, journalSessionId: string }`
+- `{ id?, type: "set_session_skills", sessionId: string, journalSessionId: string, expectedRevision: string, skillIds: string[] }`
+
+`get_state` exposes optional `data.sessionSkills`. Absence means unsupported, not an
+empty selection. Use its two identities and opaque `revision`; do not substitute a
+transport identifier or reconstruct a revision. `get_session_skills` returns
+`data: { state, catalog }`; `set_session_skills` returns the committed state in `data`.
+
+State contains `sessionId`, `journalSessionId`, `revision`, `selected`,
+`activeRevision`, `active`, `pending`, `applying`, and optional `error`.
+Selected/active descriptors contain `{ id, name, hash }`; catalog entries contain
+`{ id, name, description, status: "available" | "changed" | "missing" }`.
+Bodies are not exposed through these state/catalog responses.
+`session_skills_updated` events carry `{ type, sessionSkills: state }`.
+
+Apply replaces the full ordered set, including an empty set, with an atomic
+journal snapshot. It validates canonical catalog IDs and the source/revision again
+before commit. Limits are 32 skills, 1 MiB per source file, 2 MiB total source bytes,
+and 4 MiB rendered guidance. A changed definition refreshes only on Apply; a missing
+selected definition stays pinned until removed. Ordinary failures keep the old
+selection; indeterminate persistence fails closed rather than reporting success.
+Error responses may include authoritative `data.state`; reload after conflicts or
+uncertain state instead of retrying a stale revision.
+Cycles or missing entries in the active ancestry yield `state.error` and an empty
+`selected` set; new guidance capture and Apply reject that state. Reading it does
+not repair the journal or fall back to an older selection. An already captured
+in-flight request retains its snapshot.
+
+Selection does not call the model or execute tasks. One captured user-level preamble
+is prepared for each main request without accumulating messages in the journal.
+During work, `active` describes the already captured request and `selected` describes
+the next preparation; when idle, `active` is the confirmed next-request snapshot.
+Compaction/reopen retain the active-branch selection; fork and rewind use the
+selection at their branch point. `resetSessionContext` clears conversation context
+but retains selected guidance; `newSession` starts empty. Side questions (`btw`)
+never receive selected guidance.
+Guidance does not enforce model compliance, and referenced resources are not pinned.
 
 ### Model
 
@@ -551,6 +614,11 @@ field is absent outside both stages. No event carries it, so re-read
 
 `advisorEnabled` reports whether the advisor setting is on for the session, including when it is on by default. `advisors` lists every configured advisor with its `name`, its `status` (`running`, `paused`, `quota_exhausted`, `error` or `no_model`) and, as `model: { provider, id }`, the model that reviews the turns. An entry with `model` has a live runtime attached; a runtime that failed or ran out of quota stays attached, so `model` is present while `status` is `error` or `quota_exhausted`. An entry without `model` has no live runtime and cannot review, so clients can derive whether any advisor is attached as `advisors.some(a => a.model)`. `paused` means the advisor is turned off in the roster (`enabled: false`); the process-wide `/pause` gate is not an advisor status. The list is empty while `advisorEnabled` is `false`. Re-read them after slash commands and after the `advisor_*` events. A role or settings change made outside the session emits no event.
 
+`cwd` is the session's runtime working directory. It differs from the session
+header's `cwd` when a resumed session's recorded directory is missing or cannot
+be entered: the session then continues in the launch directory (runtime-only;
+the header is not rewritten).
+
 ```json
 {
 	"model": { "provider": "...", "id": "..." },
@@ -564,6 +632,7 @@ field is absent outside both stages. No event carries it, so re-read
 	"interruptMode": "immediate|wait",
 	"sessionFile": "...",
 	"sessionId": "...",
+	"cwd": "/path/to/project",
 	"sessionName": "...",
 	"fastModeEnabled": false,
 	"tokensPerSecond": null,
@@ -989,6 +1058,13 @@ is still pending. Live-steered messages stay listed until recorded in the
 transcript, even after they cease to be removable. Render the queue from this
 event rather than tracking chips independently, and treat removal replies as
 confirmation of a change rather than independent queue state.
+
+Persistence failures are emitted as `notice` frames with `level: "error"`,
+`message`, and `source: "session-persistence"`, including failures detected while
+closing the session store. Hosts should surface these even if the RPC child then
+exits; an unresolved durability failure is not a successful save. Fura maps the
+notice to its existing session/controller error surface without changing turn
+status.
 
 Extension runner errors are emitted separately as:
 
@@ -1612,6 +1688,56 @@ Completion uses:
 ```
 
 Set top-level `isError: true` on `host_tool_result` to reject the pending host tool call and surface the returned text content as a tool error.
+
+### Host background jobs
+
+A host tool whose work outlives the call (e.g. a turn in another session) can turn its
+successful result into a background job of the calling agent by adding `background`:
+
+```json
+{
+	"type": "host_tool_result",
+	"id": "host_1",
+	"result": {
+		"content": [{ "type": "text", "text": "Started turn in session Reviewer as background job fura-session-1" }]
+	},
+	"background": { "jobId": "fura-session-1", "label": "Session Reviewer" }
+}
+```
+
+RPC mode registers a running job of type `host` with exactly that `jobId`, owned by the agent
+that made the tool call (same ownership as `bash`/`task` background jobs), labelled `label`,
+and resolves the tool call at once with `result`. The job appears in `get_activity`, keeps
+`get_state.hasPendingAsyncWork` true (so `prompt_result.sessionSettled` is false and a
+`session_settled` follows once it ends), and is visible to the agent's own job
+wait/cancel/snapshot tools. A `background` whose `jobId` is empty, padded with whitespace or
+already registered fails the tool call instead (no job starts). `background` is ignored with
+`isError: true`. If a valid `background` cannot be registered (the session has no job manager,
+or the background job limit is reached), the tool call fails and RPC mode also emits
+`host_job_cancel` for that `jobId`, so the host does not run work no job owns; a rejected
+duplicate id emits nothing, since that id belongs to a live job.
+
+The host completes the job with a command:
+
+```json
+{ "id": "settle_1", "type": "host_job_settle", "jobId": "fura-session-1", "text": "Reviewer finished: no findings." }
+```
+
+`text` reaches the owning agent through the normal background-job delivery (an `async-result`
+message) and wakes it when idle, exactly like a finished `bash`/`task` job; `isError: true`
+settles the job as failed with `text` as its error. The response is
+`{ "id": "settle_1", "type": "response", "command": "host_job_settle", "success": true }`; an
+unknown, cancelled or already settled job gets `success: false` with an `error`.
+
+When the job is cancelled — by the agent's job tools, or a session switch, reset or shutdown —
+RPC mode marks it cancelled and emits:
+
+```json
+{ "type": "host_job_cancel", "jobId": "fura-session-1" }
+```
+
+The host should stop the work; a later `host_job_settle` for that job fails harmlessly. Host
+jobs live in memory like every other background job: a restarted RPC process has none.
 
 ## Live Voice Sub-Protocol
 
