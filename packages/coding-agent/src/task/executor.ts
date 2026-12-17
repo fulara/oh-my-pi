@@ -549,6 +549,8 @@ export interface ExecutorOptions {
 	 */
 	launchReservation?: string;
 	parentToolCallId?: string;
+	/** Logical parent identity captured at invocation, before queued startup. */
+	parentSessionId?: string;
 	/**
 	 * Spawn runs as a detached background job (parent turn not blocked on it).
 	 * Rides the subagent lifecycle/progress payloads so HUD-style surfaces can
@@ -3918,6 +3920,7 @@ export interface IrcWakeTurnMonitorOptions {
 	eventBus?: EventBus;
 	subagentEventBus?: EventBus;
 	parentToolCallId?: string;
+	parentSessionId?: string;
 	/** Fallback session file when the registry ref carries none. */
 	sessionFile?: string;
 	maxRuntimeMs?: number;
@@ -4144,10 +4147,11 @@ function emitSubagentStarted(
 		eventBus?: EventBus;
 		subagentEventBus?: EventBus;
 		parentToolCallId?: string;
+		parentSessionId?: string;
 		description?: string;
 	},
 	agent: Pick<AgentDefinition, "name" | "source">,
-	start: { id: string; detached?: boolean; sessionFile?: string; index: number },
+	start: { id: string; detached?: boolean; sessionFile?: string; sessionId?: string; index: number },
 ): StartedSubagentLifecycle {
 	const payload: SubagentLifecyclePayload = {
 		id: start.id,
@@ -4158,6 +4162,8 @@ function emitSubagentStarted(
 		description: options.description,
 		status: "started",
 		sessionFile: start.sessionFile,
+		parentSessionId: options.parentSessionId,
+		sessionId: start.sessionId,
 		index: start.index,
 	};
 	const emit = (frame: SubagentLifecyclePayload) =>
@@ -4348,6 +4354,7 @@ export function attachIrcWakeTurnMonitor(session: AgentSession, options: IrcWake
 						id,
 						agentId: id,
 						ownerId,
+						ownerSessionId: options.parentSessionId ?? null,
 						widgetInputs: createTaskWidgetInputs({
 							manager,
 							agentId: id,
@@ -4389,7 +4396,13 @@ export function attachIrcWakeTurnMonitor(session: AgentSession, options: IrcWake
 			onYieldAccepted: registerWakeJob,
 		});
 
-		const lifecycle = emitSubagentStarted(options, agent, { id, detached: true, sessionFile, index });
+		const lifecycle = emitSubagentStarted(options, agent, {
+			id,
+			detached: true,
+			sessionFile,
+			sessionId: session.sessionManager.getSessionId(),
+			index,
+		});
 
 		turnMonitor.setActiveSession(session);
 		const unsubscribeTurn = turnMonitor.attach(session);
@@ -4926,7 +4939,13 @@ async function driveFollowUpTurn(
 		completionProbe: options.completionProbe ?? false,
 	});
 
-	const lifecycle = emitSubagentStarted(options, agent, { id, detached: true, sessionFile, index });
+	const lifecycle = emitSubagentStarted(options, agent, {
+		id,
+		detached: true,
+		sessionFile,
+		sessionId: session.sessionManager.getSessionId(),
+		index,
+	});
 	let outcome: DriveOutcome | undefined;
 	let releaseIrcWakes: (() => void) | undefined;
 	try {
@@ -5783,6 +5802,7 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
 		subagentEventBus: options.subagentEventBus,
 		parentToolCallId: options.parentToolCallId,
 		onWakeJob: options.onWakeJob,
+		parentSessionId: options.parentSessionId,
 		sessionFile: subtaskSessionFile,
 		maxRuntimeMs,
 		softRequestBudget,
@@ -6446,6 +6466,7 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
 				id,
 				detached: options.detached,
 				sessionFile: subtaskSessionFile,
+				sessionId: session.sessionManager.getSessionId(),
 				index,
 			});
 

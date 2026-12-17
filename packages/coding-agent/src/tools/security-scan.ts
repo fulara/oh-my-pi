@@ -123,6 +123,7 @@ export class SecurityScanTool implements AgentTool<typeof securityScanSchema, Se
 			activeModel: this.session.getActiveModel?.(),
 			sessionId: this.session.getSessionId?.() ?? undefined,
 			rootSessionId: spawnRootSessionId(this.session),
+			ownerSessionId: this.session.sessionManager?.getSessionId?.() ?? this.session.getSessionId?.() ?? undefined,
 			agentId: this.session.getAgentId?.() ?? undefined,
 			asyncJobManager: this.session.asyncJobManager,
 		});

@@ -1924,6 +1924,7 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 			},
 			{
 				ownerId: this.session.getAgentId?.() ?? undefined,
+				ownerSessionId: this.session.sessionManager?.getSessionId?.() ?? this.session.getSessionId?.() ?? undefined,
 				foreground: true,
 				origin: "command",
 				// The run's own deadline, so job listings (wait, proc://) show when the command is killed.
@@ -2184,6 +2185,7 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 				this.session,
 				{
 					name,
+					toolCallId,
 					command,
 					cwd: commandCwd,
 					pty: pty ?? true,

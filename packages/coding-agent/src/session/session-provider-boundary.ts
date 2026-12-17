@@ -20,7 +20,7 @@ import { normalizeModelContextImages } from "../utils/image-loading";
 import type { ImageDescriptions } from "../utils/image-vision-fallback";
 import { imageAttachmentSource } from "../utils/image-source";
 import { blobExtensionForImageMimeType } from "../utils/image-format";
-import { convertToLlm } from "./messages";
+import { convertToLlm, isUserInvokedSkillPrompt } from "./messages";
 import { cfgCompactionV2RetainedMessageBudget } from "./context-settings";
 import {
 	getReadableCompactionEntry,
@@ -76,8 +76,13 @@ export class SessionProviderBoundary {
 		for (let i = this.#host.agent.state.messages.length - 1; i >= 0; i--) {
 			const message = this.#host.agent.state.messages[i];
 			if (!message) continue;
-			if ((message.role !== "user" && message.role !== "developer") || !Array.isArray(message.content)) continue;
-			const images = message.content.filter((part): part is ImageContent => part.type === "image");
+			const carriesUserImages =
+				message.role === "user" ||
+				message.role === "developer" ||
+				(message.role === "custom" && message.display === true && isUserInvokedSkillPrompt(message));
+			if (!carriesUserImages || !Array.isArray(message.content)) continue;
+			const images: ImageContent[] = [];
+			for (const part of message.content) if (part.type === "image") images.push(part);
 			if (images.length === 0) continue;
 			return images.flatMap((image, index) => {
 				const label = `Image #${index + 1}`;

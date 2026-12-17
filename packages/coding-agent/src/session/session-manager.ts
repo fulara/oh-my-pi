@@ -177,6 +177,8 @@ import {
 	normalizeWorkspaceDirectory,
 } from "./session-workspace";
 import {
+	lookupLatestSessionRecap,
+	type PersistedSessionRecap,
 	recordPredictionAcceptance,
 	recordPredictionOffers,
 	recordSessionRecap,
@@ -4749,10 +4751,19 @@ export class SessionManager {
 	 * do: the archive's recap views and a resumed session's recap line read
 	 * only this journal, so a store left out would show no recap at all.
 	 */
-	recordRecap(recap: string): void {
+	recordRecap(recap: string, sourceLeafId: string | null): PersistedSessionRecap | undefined {
 		if (this.#persist && !(this.#storage instanceof MemorySessionStorage)) {
-			recordSessionRecap(this.#sessionId, this.#cwd, recap, this.#recapJournalPath);
+			return recordSessionRecap(this.#sessionId, this.#cwd, recap, sourceLeafId, this.#recapJournalPath);
 		}
+		return undefined;
+	}
+
+	/** Read the latest durable recap without touching conversation history. */
+	getLatestRecap(): PersistedSessionRecap | undefined {
+		if (this.#persist && this.#storage instanceof FileSessionStorage) {
+			return lookupLatestSessionRecap(this.#sessionId, this.#recapJournalPath);
+		}
+		return undefined;
 	}
 
 	/**

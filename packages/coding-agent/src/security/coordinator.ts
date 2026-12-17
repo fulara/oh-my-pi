@@ -85,6 +85,8 @@ export interface SecurityCoordinatorHost {
 	sessionId?: string;
 	/** Root for Agent Hub visibility and spend; absent for a caller without a main tree. */
 	rootSessionId: string | undefined;
+	/** Logical conversation identity, distinct from the provider/auth session id. */
+	ownerSessionId?: string;
 	agentId?: string;
 	asyncJobManager?: AsyncJobManagerApi;
 }
@@ -516,7 +518,7 @@ export class SecurityCoordinator {
 					await run(signal, text => reportProgress(text, { operationId, scanId, phase: record.snapshot.phase }));
 					return terminalText(record.snapshot);
 				},
-				{ id: operationId, ownerId: this.#host.agentId },
+				{ id: operationId, ownerId: this.#host.agentId, ownerSessionId: this.#host.ownerSessionId },
 			);
 			record.snapshot.jobId = jobId;
 			record.promise = manager.getJob(jobId)?.promise ?? Promise.resolve();

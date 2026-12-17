@@ -41,12 +41,25 @@ export const rpcCommands: readonly RpcCommandSpec[] = [
 	{
 		name: "prompt",
 		doc: "Submit a prompt; acknowledged once admitted, completed by its `prompt_result`.",
-		params: { message: "string", "images?": IMAGES, "streamingBehavior?": "StreamingBehavior" },
+		params: {
+			message: "string",
+			"images?": IMAGES,
+			"clientMessageId?": "string",
+			"streamingBehavior?": "StreamingBehavior",
+		},
 		result: "PromptAck",
 		completion: "prompt_result",
 	},
-	{ name: "steer", doc: "Queue a steering message.", params: { message: "string", "images?": IMAGES } },
-	{ name: "follow_up", doc: "Queue a follow-up message.", params: { message: "string", "images?": IMAGES } },
+	{
+		name: "steer",
+		doc: "Queue a steering message.",
+		params: { message: "string", "images?": IMAGES, "clientMessageId?": "string" },
+	},
+	{
+		name: "follow_up",
+		doc: "Queue a follow-up message.",
+		params: { message: "string", "images?": IMAGES, "clientMessageId?": "string" },
+	},
 	{
 		name: "remove_queued_message",
 		doc: "Remove one pending queued message by its queue-chip text.",
@@ -97,6 +110,36 @@ export const rpcCommands: readonly RpcCommandSpec[] = [
 		params: { "sessionDir?": "string", "sessionId?": "string", "provider?": "string", "modelId?": "string" },
 		result: "OpenSessionResult",
 	},
+	{
+		name: "get_activity",
+		doc: "Read authoritative session activity.",
+		params: { sessionId: "string" },
+		result: "SessionActivitySnapshot",
+	},
+	{
+		name: "get_activity_detail",
+		doc: "Read an activity item from the specified generation.",
+		params: { sessionId: "string", generation: "string", kind: "ActivityKind", activityId: "string" },
+		result: "SessionActivityDetail",
+	},
+	{
+		name: "get_session_recap",
+		doc: "Read the persisted session recap.",
+		params: { sessionId: "string" },
+		result: "SessionRecapSnapshot",
+	},
+	{
+		name: "get_session_skills",
+		doc: "Read session skill selection and catalog.",
+		params: { sessionId: "string", journalSessionId: "string" },
+		result: "SessionSkillsCatalogResult",
+	},
+	{
+		name: "set_session_skills",
+		doc: "Apply a revision-guarded session skill selection.",
+		params: { sessionId: "string", journalSessionId: "string", expectedRevision: "string", skillIds: "string[]" },
+		result: "SessionSkillsState",
+	},
 
 	{ name: "get_state", doc: "Snapshot the session state.", result: "SessionState" },
 	{
@@ -146,11 +189,27 @@ export const rpcCommands: readonly RpcCommandSpec[] = [
 		unwrap: "todoPhases",
 	},
 	{
+		name: "set_active_tools",
+		doc: "Restrict the session to the named active tools.",
+		params: { toolNames: "string[]" },
+		result: { toolNames: "string[]" },
+		unwrap: "toolNames",
+	},
+	{
 		name: "set_host_tools",
 		doc: "Replace the host-owned tools the server may call back into.",
 		params: { tools: "HostToolDefinition[]" },
 		result: { toolNames: "string[]" },
 		unwrap: "toolNames",
+	},
+	{
+		name: "host_job_settle",
+		doc: "Complete a running host background job (see `HostToolResult.background`); its text reaches the owning agent as an async result.",
+		params: {
+			jobId: "string",
+			text: doc("string", "Result delivered to the owning agent; the failure reason when `isError` is true."),
+			"isError?": doc("boolean", "Settle the job as failed."),
+		},
 	},
 	{
 		name: "set_host_uri_schemes",
