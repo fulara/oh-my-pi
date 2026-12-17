@@ -7,6 +7,7 @@
  * the viewer and hidden by stopping that; the page sees a visible, focused window either way.
  */
 import * as path from "node:path";
+import { Process } from "@oh-my-pi/pi-natives";
 import { ToolAbortError, ToolError } from "../../tool-errors";
 import { logger, readLines } from "@oh-my-pi/pi-utils";
 import type { Subprocess } from "bun";
@@ -37,6 +38,7 @@ class HostProcessTransport implements TernTransport {
 	readonly greetingTimeoutMs = GREETING_TIMEOUT_MS;
 	readonly #executable: string;
 	#child: Subprocess<"pipe", "pipe", "pipe"> | undefined;
+	#owned: Process | null = null;
 	#ended = false;
 
 	constructor(executable: string) {
@@ -49,6 +51,11 @@ class HostProcessTransport implements TernTransport {
 		return this.#child;
 	}
 
+	/** The host process identity pinned at spawn; cleanup never reopens its PID. */
+	get owned(): Process | null {
+		return this.#owned;
+	}
+
 	start(events: TernTransportEvents): void {
 		const child = Bun.spawn([this.#executable], {
 			cwd: path.dirname(this.#executable),
@@ -59,6 +66,12 @@ class HostProcessTransport implements TernTransport {
 		// A host nobody closed must not hold omp open; it exits with omp's end of its stdin.
 		child.unref();
 		this.#child = child;
+		try {
+			this.#owned = Process.fromPid(child.pid);
+		} catch (error) {
+			// close() then refuses a forced kill and reports it; the host still ends with omp's stdin.
+			logger.warn("Cannot pin WebKit host for cleanup", { pid: child.pid, error: String(error) });
+		}
 		const drained = (async () => {
 			let failure: string | undefined;
 			try {
@@ -151,7 +164,10 @@ export class WebKitHost {
 			if (signal?.aborted) abandon();
 			await host.client.connect();
 		} catch (error) {
-			await host.close();
+			// A refused cleanup is already reported; it must not hide the Chromium fallback signal below.
+			await host
+				.close()
+				.catch(closeError => logger.warn("WebKit host cleanup failed", { error: String(closeError) }));
 			if (signal?.aborted) throw new ToolAbortError("Browser open aborted");
 			throw new WebKitUnavailableError(error instanceof Error ? error.message : String(error));
 		} finally {
@@ -309,7 +325,14 @@ export class WebKitHost {
 		clearTimeout(timer);
 		if (exited) return;
 		logger.debug("WebKit host did not exit after its input closed; killing it", { pid: child.pid });
-		await gracefulKillTreeOnce(child.pid);
+		const owned = this.#transport.owned;
+		if (!owned) {
+			logger.warn("WebKit host cleanup refused: missing pinned identity; it may still be running", {
+				pid: child.pid,
+			});
+			return;
+		}
+		await gracefulKillTreeOnce(owned);
 		// Signal delivery is not exit/reaping; callers may start a replacement immediately.
 		await child.exited;
 	}

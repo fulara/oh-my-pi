@@ -265,8 +265,10 @@ async function spawnChromium(prefix: string, flags: string[] = []) {
 		[exe, ...CHROME_FLAGS, ...flags, `--user-data-dir=${profile}`, `--remote-debugging-port=${port}`],
 		{ stdin: "ignore", stdout: "ignore", stderr: "ignore" },
 	);
+	// Pinned while still this test's unreaped child; cleanup never reopens the PID.
+	const owned = Process.fromPid(child.pid)!;
 	const dispose = async () => {
-		await gracefulKillTreeOnce(child.pid);
+		await gracefulKillTreeOnce(owned);
 		await child.exited;
 		await root.remove();
 	};
@@ -1063,6 +1065,12 @@ describe("spawned app arguments", () => {
 			"/tmp",
 		);
 		expect(args).toEqual(["--incognito", `--user-data-dir=${path.resolve("/tmp", "profile")}`]);
+	});
+
+	test("normalizes headless-shell profiles instead of silently using its default profile", () => {
+		expect(normalizeAppArgs("/opt/chrome-headless-shell", ["--user-data-dir", "private-profile"], "/tmp")).toEqual([
+			`--user-data-dir=${path.resolve("/tmp", "private-profile")}`,
+		]);
 	});
 
 	test("isolates a Flatpak Chromium launcher without treating unrelated apps as browsers", () => {

@@ -277,6 +277,9 @@ struct Spawn {
 	/// [`crate::sys::proc::now`] when the engine let go of it, read while it
 	/// was still unreaped ([`Tracked`]); `None` while the engine holds it.
 	released: Option<u64>,
+	/// Fura fork: its kernel start time, read at spawn while unreaped. Signals
+	/// reach it only while its pid still names this process ([`running`]).
+	start:    Option<u64>,
 }
 
 impl SpawnLog {
@@ -292,6 +295,7 @@ impl SpawnLog {
 			group:    child.pgid(),
 			detached: lineage.detached,
 			released: None,
+			start:    start_time(child.pid()),
 		});
 		#[cfg(unix)]
 		if !lineage.detached {
@@ -325,14 +329,15 @@ impl SpawnLog {
 		label != 0 && self.0.lock().measured.contains(&label)
 	}
 
-	/// The recorded externals of `labels` that are still running.
+	/// The recorded externals of `labels` that are still running as the very
+	/// process spawned; one whose identity was never pinned is refused.
 	fn live(&self, labels: &[u32]) -> Vec<u32> {
 		self
 			.0
 			.lock()
 			.spawns
 			.iter()
-			.filter(|s| labels.contains(&s.label) && running(s.pid))
+			.filter(|s| labels.contains(&s.label) && running(s.pid, s.start))
 			.map(|s| s.pid)
 			.collect()
 	}
@@ -496,19 +501,36 @@ impl Drop for Tracked {
 	}
 }
 
-/// Whether `pid` runs (exited but unreaped counts as gone).
+/// `pid`'s kernel start time, read while its spawner holds it unreaped.
 #[cfg(unix)]
-fn running(pid: u32) -> bool {
+fn start_time(pid: u32) -> Option<u64> {
+	crate::sys::proc::info(i32::try_from(pid).ok()?).map(|p| p.start)
+}
+
+#[cfg(not(unix))]
+const fn start_time(_pid: u32) -> Option<u64> {
+	None
+}
+
+/// Whether `pid` still runs as the process pinned at spawn (exited but
+/// unreaped counts as gone; a reused pid has another start time). Fura fork:
+/// a released external's pid may be reused, and `timeout` signals what this
+/// returns (and its group) by pid.
+#[cfg(unix)]
+fn running(pid: u32, start: Option<u64>) -> bool {
+	let Some(start) = start else {
+		return false;
+	};
 	i32::try_from(pid)
 		.ok()
 		.and_then(crate::sys::proc::info)
-		.is_some_and(|p| p.state != crate::sys::proc::ProcState::Zombie)
+		.is_some_and(|p| p.state != crate::sys::proc::ProcState::Zombie && p.start == start)
 }
 
 /// Externals off Unix are not watched: their process tree is the Job
 /// Object's, which the spawner ends with the subshell.
 #[cfg(not(unix))]
-const fn running(_pid: u32) -> bool {
+const fn running(_pid: u32, _start: Option<u64>) -> bool {
 	false
 }
 
@@ -926,6 +948,42 @@ fn nanos(d: Duration) -> u64 {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	/// `timeout -k` escalates only to the very external it spawned: an entry
+	/// whose start time no longer matches (a reused pid) or was never pinned is
+	/// not live, so no signal can reach an unrelated process.
+	#[cfg(unix)]
+	#[test]
+	fn spawn_log_escalates_only_to_the_pinned_external() {
+		let mut child = std::process::Command::new("sleep")
+			.arg("30")
+			.spawn()
+			.expect("spawn disposable external");
+		let pid = child.id();
+		let start = start_time(pid).expect("start pinned while unreaped");
+		let log = SpawnLog::default();
+		let set = |starts: &[Option<u64>]| {
+			log.0.lock().spawns = starts
+				.iter()
+				.map(|&start| Spawn {
+					label: 7,
+					pid,
+					group: None,
+					detached: false,
+					released: None,
+					start,
+				})
+				.collect();
+		};
+		set(&[Some(start)]);
+		assert_eq!(log.live(&[7]), vec![pid], "a pinned, running external is live");
+		set(&[Some(start.wrapping_add(1)), None]);
+		assert!(log.live(&[7]).is_empty(), "a mismatched or unpinned identity is refused");
+		child.kill().expect("end disposable external");
+		child.wait().expect("reap disposable external");
+		set(&[Some(start)]);
+		assert!(log.live(&[7]).is_empty(), "a reaped external is gone");
+	}
 
 	#[test]
 	fn labels_group_their_nested_trees() {

@@ -891,7 +891,10 @@ def _run_guarded_installer(
         finally:
             os.close(read_end)
         _stream_process_output(proc, on_text)
-        return proc.wait()
+        # Fura fork: wait without reaping, so the zombie leader keeps the group id
+        # reserved until the group kill below; a reaped leader's number may name
+        # an unrelated group by then.
+        os.waitid(os.P_PID, proc.pid, os.WEXITED | os.WNOWAIT)
     finally:
         # Ends the guard, so a cancel landing inside Popen still stops the tree.
         os.close(write_end)
@@ -899,9 +902,11 @@ def _run_guarded_installer(
             # A cancel, or what the installer left running once it exited.
             try:
                 os.killpg(proc.pid, signal.SIGKILL)
-            except ProcessLookupError:
+            except (ProcessLookupError, PermissionError):
+                # Nothing live left to signal (macOS refuses a group of zombies).
                 pass
             proc.wait()
+    return proc.returncode
 
 
 def _bootstrap_pip() -> int:

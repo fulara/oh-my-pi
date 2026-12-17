@@ -5,7 +5,7 @@
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { chromiumExit, chromiumProcesses } from "@oh-my-pi/pi-natives";
+import { chromiumExit, chromiumKill, chromiumProcesses } from "@oh-my-pi/pi-natives";
 import { isRecord } from "@oh-my-pi/pi-utils";
 import type { RelayBrowserId, RelayBrowserPreference } from "../settings";
 
@@ -401,13 +401,8 @@ export async function stopBrowser(browser: ChromiumBrowser): Promise<boolean> {
 	if (chromiumProcesses(browser.executable, browser.linuxExe).length === 0) return false;
 	chromiumExit(browser.executable, browser.linuxExe);
 	if (await browserExited(browser, QUIT_GRACE_MS)) return true;
-	for (const { pid } of chromiumProcesses(browser.executable, browser.linuxExe)) {
-		try {
-			process.kill(pid, "SIGKILL");
-		} catch {
-			// Exited since the listing.
-		}
-	}
+	// Fura fork: killed through identities held since the native listing, never by reopened pid.
+	chromiumKill(browser.executable, browser.linuxExe);
 	await browserExited(browser, KILL_GRACE_MS);
 	return true;
 }
