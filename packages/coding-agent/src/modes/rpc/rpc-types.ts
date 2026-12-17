@@ -220,6 +220,10 @@ export type RpcCommand =
 			accepted: boolean;
 	  }
 
+	// Fura fork: on-demand composer assists (next-message prediction, draft revision)
+	| { id?: string; type: "predict_message" }
+	| { id?: string; type: "revise_prompt"; draft: string; instructions: string }
+
 	// Side questions (/btw); answers stream as `btw_delta` / `btw_record` frames
 	| { id?: string; type: "btw"; question: string; recordId?: string; inject?: boolean }
 	| { id?: string; type: "btw_cancel"; recordId?: string }
@@ -838,6 +842,10 @@ export type RpcResponse =
 	// Word prediction
 	| { id?: string; type: "response"; command: "predict_word"; success: true; data: { suffix: string | null } }
 	| { id?: string; type: "response"; command: "predict_word_feedback"; success: true }
+
+	// Fura fork: composer assists
+	| { id?: string; type: "response"; command: "predict_message"; success: true; data: { choices: string[] } }
+	| { id?: string; type: "response"; command: "revise_prompt"; success: true; data: { text: string } }
 
 	// Side questions (/btw)
 	| { id?: string; type: "response"; command: "btw"; success: true; data: { record: RpcBtwHistoryRecord } }

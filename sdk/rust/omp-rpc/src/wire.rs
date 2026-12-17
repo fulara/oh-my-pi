@@ -6649,6 +6649,22 @@ pub struct PredictWordFeedbackParams {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PredictMessageResult {
+	pub choices: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RevisePromptParams {
+	pub draft: String,
+	pub instructions: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RevisePromptResult {
+	pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BtwParams {
 	pub question: String,
 	#[serde(rename = "recordId", default, skip_serializing_if = "Option::is_none")]
@@ -8671,6 +8687,37 @@ impl Command for PredictWordFeedbackCommand {
 	fn decode(data: Option<Value>) -> Result<Self::Output, serde_json::Error> {
 		let _ = data;
 		Ok(())
+	}
+}
+
+/// Predict the user's next message: up to four alternatives, most likely first; empty when the model has no confident guess. Fails while the session streams or compacts.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct PredictMessageCommand {}
+
+impl Command for PredictMessageCommand {
+	const NAME: &'static str = "predict_message";
+	const TIMEOUT_MS: Option<u64> = Some(65000);
+	type Output = Vec<String>;
+
+	fn decode(data: Option<Value>) -> Result<Self::Output, serde_json::Error> {
+		serde_json::from_value::<PredictMessageResult>(data.unwrap_or_else(|| Value::Object(Map::new()))).map(|result| result.choices)
+	}
+}
+
+/// Rewrite `draft` per `instructions` as the user would send it, with the conversation as context. Fails while the session streams or compacts, or on an empty reply.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RevisePromptCommand {
+	pub draft: String,
+	pub instructions: String,
+}
+
+impl Command for RevisePromptCommand {
+	const NAME: &'static str = "revise_prompt";
+	const TIMEOUT_MS: Option<u64> = Some(65000);
+	type Output = String;
+
+	fn decode(data: Option<Value>) -> Result<Self::Output, serde_json::Error> {
+		serde_json::from_value::<RevisePromptResult>(data.unwrap_or_else(|| Value::Object(Map::new()))).map(|result| result.text)
 	}
 }
 

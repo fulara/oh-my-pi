@@ -468,6 +468,24 @@ export const rpcContractFixtures = [
 		>,
 	},
 	{
+		name: "command-predict-message",
+		category: "command",
+		frame: { id: "cmd-predict-message-1", type: "predict_message" } satisfies Extract<
+			RpcCommand,
+			{ type: "predict_message" }
+		>,
+	},
+	{
+		name: "command-revise-prompt",
+		category: "command",
+		frame: {
+			id: "cmd-revise-prompt-1",
+			type: "revise_prompt",
+			draft: "fix the retry thing",
+			instructions: "Make it precise and mention the lock.",
+		} satisfies Extract<RpcCommand, { type: "revise_prompt" }>,
+	},
+	{
 		name: "command-set-host-uri-schemes",
 		category: "command",
 		frame: {
@@ -818,6 +836,13 @@ export const rpcContractFixtures = [
 				isSettled: true,
 				fastModeEnabled: false,
 				fastModeActive: false,
+				planModeEnabled: false,
+				extendedContextEnabled: false,
+				computerActive: false,
+				dictationAvailable: false,
+				advisorEnabled: false,
+				advisors: [],
+				loop: null,
 				slowModeSupported: false,
 				slowModeEnabled: false,
 				tokensPerSecond: null,
@@ -1000,6 +1025,40 @@ export const rpcContractFixtures = [
 			success: true,
 			data: { records: [btwCompletedRecord] },
 		} satisfies Extract<RpcResponse, { command: "get_btw_history"; success: true }>,
+	},
+	{
+		name: "response-predict-message",
+		category: "response",
+		frame: {
+			id: "cmd-predict-message-1",
+			type: "response",
+			command: "predict_message",
+			success: true,
+			data: { choices: ["run the tests", "ship it"] },
+		} satisfies Extract<RpcResponse, { command: "predict_message"; success: true }>,
+	},
+	{
+		name: "response-predict-message-session-busy",
+		category: "response",
+		frame: {
+			id: "cmd-predict-message-1",
+			type: "response",
+			command: "predict_message",
+			success: false,
+			error: "Session is busy",
+			code: "session_busy",
+		} satisfies Extract<RpcResponse, { success: false }>,
+	},
+	{
+		name: "response-revise-prompt",
+		category: "response",
+		frame: {
+			id: "cmd-revise-prompt-1",
+			type: "response",
+			command: "revise_prompt",
+			success: true,
+			data: { text: "Fix the retry so it keeps holding the lock while it backs off." },
+		} satisfies Extract<RpcResponse, { command: "revise_prompt"; success: true }>,
 	},
 	{
 		name: "event-btw-record",

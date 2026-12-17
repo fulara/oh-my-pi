@@ -70,6 +70,16 @@
     "file": "command-output.json"
   },
   {
+    "name": "command-predict-message",
+    "category": "command",
+    "file": "command-predict-message.json"
+  },
+  {
+    "name": "command-revise-prompt",
+    "category": "command",
+    "file": "command-revise-prompt.json"
+  },
+  {
     "name": "command-set-active-tools",
     "category": "command",
     "file": "command-set-active-tools.json"
@@ -328,6 +338,21 @@
     "name": "response-negotiate-protocol",
     "category": "response",
     "file": "response-negotiate-protocol.json"
+  },
+  {
+    "name": "response-predict-message",
+    "category": "response",
+    "file": "response-predict-message.json"
+  },
+  {
+    "name": "response-predict-message-session-busy",
+    "category": "response",
+    "file": "response-predict-message-session-busy.json"
+  },
+  {
+    "name": "response-revise-prompt",
+    "category": "response",
+    "file": "response-revise-prompt.json"
   },
   {
     "name": "response-session-skills-error",

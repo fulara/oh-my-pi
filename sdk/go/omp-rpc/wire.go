@@ -9177,6 +9177,44 @@ func (v *PredictWordResult) decodeFrom(raw map[string]json.RawMessage) error {
 	return nil
 }
 
+type PredictMessageResult struct {
+	Choices []string `json:"choices"`
+}
+
+func (v *PredictMessageResult) UnmarshalJSON(data []byte) error {
+	return decodeWith(data, "PredictMessageResult", v.decodeFrom)
+}
+
+func (v *PredictMessageResult) decodeFrom(raw map[string]json.RawMessage) error {
+	var out PredictMessageResult
+	d := fieldDecoder{raw: raw, owner: "PredictMessageResult"}
+	d.required("choices", &out.Choices)
+	if d.err != nil {
+		return d.err
+	}
+	*v = out
+	return nil
+}
+
+type RevisePromptResult struct {
+	Text string `json:"text"`
+}
+
+func (v *RevisePromptResult) UnmarshalJSON(data []byte) error {
+	return decodeWith(data, "RevisePromptResult", v.decodeFrom)
+}
+
+func (v *RevisePromptResult) decodeFrom(raw map[string]json.RawMessage) error {
+	var out RevisePromptResult
+	d := fieldDecoder{raw: raw, owner: "RevisePromptResult"}
+	d.required("text", &out.Text)
+	if d.err != nil {
+		return d.err
+	}
+	*v = out
+	return nil
+}
+
 type BtwResult struct {
 	Record BtwHistoryRecord `json:"record"`
 }
@@ -10122,6 +10160,26 @@ type PredictWordFeedbackCommand struct {
 // PredictWordFeedback sends "predict_word_feedback": Report a shown suggestion as accepted or typed past.
 func (c Commands) PredictWordFeedback(ctx context.Context, p PredictWordFeedbackCommand) error {
 	return c.call(ctx, "predict_word_feedback", p, 0, nil)
+}
+
+// PredictMessage sends "predict_message": Predict the user's next message: up to four alternatives, most likely first; empty when the model has no confident guess. Fails while the session streams or compacts.
+func (c Commands) PredictMessage(ctx context.Context) ([]string, error) {
+	var out PredictMessageResult
+	err := c.call(ctx, "predict_message", nil, 65*time.Second, &out)
+	return out.Choices, err
+}
+
+// RevisePromptCommand holds the parameters of "revise_prompt".
+type RevisePromptCommand struct {
+	Draft        string `json:"draft"`
+	Instructions string `json:"instructions"`
+}
+
+// RevisePrompt sends "revise_prompt": Rewrite `draft` per `instructions` as the user would send it, with the conversation as context. Fails while the session streams or compacts, or on an empty reply.
+func (c Commands) RevisePrompt(ctx context.Context, p RevisePromptCommand) (string, error) {
+	var out RevisePromptResult
+	err := c.call(ctx, "revise_prompt", p, 65*time.Second, &out)
+	return out.Text, err
 }
 
 // BtwCommand holds the parameters of "btw".

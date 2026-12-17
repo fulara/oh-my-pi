@@ -2354,6 +2354,19 @@ export interface PredictWordFeedbackParams {
 	accepted: boolean;
 }
 
+export interface PredictMessageResult {
+	choices: string[];
+}
+
+export interface RevisePromptParams {
+	draft: string;
+	instructions: string;
+}
+
+export interface RevisePromptResult {
+	text: string;
+}
+
 export interface BtwParams {
 	question: string;
 	recordId?: string;
@@ -2461,6 +2474,8 @@ export interface RpcWireCommands {
 	logout: { params: LogoutParams; result: LogoutResult };
 	predict_word: { params: PredictWordParams; result: PredictWordResult };
 	predict_word_feedback: { params: PredictWordFeedbackParams; result: undefined };
+	predict_message: { params: undefined; result: PredictMessageResult };
+	revise_prompt: { params: RevisePromptParams; result: RevisePromptResult };
 	btw: { params: BtwParams; result: BtwResult };
 	btw_cancel: { params: BtwCancelParams; result: BtwCancelResult };
 	get_btw_history: { params: undefined; result: GetBtwHistoryResult };

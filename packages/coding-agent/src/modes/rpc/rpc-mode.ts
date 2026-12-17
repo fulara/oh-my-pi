@@ -81,6 +81,7 @@ import { probeSessionLeases } from "../../session/session-storage";
 import { USER_INTERRUPT_LABEL } from "../../session/messages";
 import { createSkillPromptMessage } from "../skill-command";
 import { enableRpcSessionRecaps, readRpcSessionRecap } from "../../session/session-recap";
+import { PromptAssistBusyError, predictMessage, revisePrompt } from "../../session/prompt-assist";
 import { executeAcpBuiltinSlashCommand } from "../../slash-commands/acp-builtins";
 import { buildAvailableSlashCommands } from "../../slash-commands/available-commands";
 import type { SlashCommandHostFeature } from "../../slash-commands/types";
@@ -511,6 +512,9 @@ export function dispatchRpcControlFrame(parsed: unknown, deps: RpcInputFrameDeps
 const BACKGROUND_COMMANDS: ReadonlySet<string> = new Set<RpcCommand["type"]>([
 	"bash",
 	"predict_word",
+	// Fura fork: side turns that can run up to their 60 s deadline.
+	"predict_message",
+	"revise_prompt",
 	"live_start",
 	"live_connect",
 	"btw_cancel",
@@ -3625,6 +3629,31 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 					}
 				}
 				return success(id, "predict_word_feedback");
+			}
+
+			// Fura fork: on-demand composer assists.
+			case "predict_message":
+			case "revise_prompt": {
+				if (
+					command.type === "revise_prompt" &&
+					(typeof command.draft !== "string" || typeof command.instructions !== "string")
+				) {
+					return error(id, command.type, "draft and instructions must be strings");
+				}
+				try {
+					const data =
+						command.type === "predict_message"
+							? { choices: await predictMessage(session) }
+							: { text: await revisePrompt(session, command.draft, command.instructions) };
+					return success(id, command.type, data);
+				} catch (err: unknown) {
+					return error(
+						id,
+						command.type,
+						err instanceof Error ? err.message : String(err),
+						err instanceof PromptAssistBusyError ? "session_busy" : undefined,
+					);
+				}
 			}
 
 			default: {

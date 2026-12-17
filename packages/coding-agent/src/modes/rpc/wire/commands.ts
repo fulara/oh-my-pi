@@ -495,6 +495,23 @@ export const rpcCommands: readonly RpcCommandSpec[] = [
 		doc: "Report a shown suggestion as accepted or typed past.",
 		params: { text: "string", cursor: "number.integer", suggestion: "string", accepted: "boolean" },
 	},
+	// Fura fork: on-demand composer assists (side turns on the session's model and context).
+	{
+		name: "predict_message",
+		doc: "Predict the user's next message: up to four alternatives, most likely first; empty when the model has no confident guess. Fails while the session streams or compacts.",
+		result: { choices: "string[]" },
+		unwrap: "choices",
+		// The side turn has a 60 s deadline; outlast it so the server's answer decides.
+		timeoutMs: 65_000,
+	},
+	{
+		name: "revise_prompt",
+		doc: "Rewrite `draft` per `instructions` as the user would send it, with the conversation as context. Fails while the session streams or compacts, or on an empty reply.",
+		params: { draft: "string", instructions: "string" },
+		result: { text: "string" },
+		unwrap: "text",
+		timeoutMs: 65_000,
+	},
 	{
 		name: "btw",
 		doc: "Ask a side question, or a follow-up in topic `recordId`; returns the record once it is running.",

@@ -1378,6 +1378,21 @@ export class RpcClient {
 	}
 
 	/**
+	 * Fura fork: predict the user's next message; up to four alternatives, most likely first, empty
+	 * when the model has no confident guess. The side turn has a 60 s deadline, outlasted here.
+	 */
+	async predictMessage(): Promise<string[]> {
+		const response = await this.#send({ type: "predict_message" }, 65_000);
+		return this.#getData<{ choices: string[] }>(response).choices;
+	}
+
+	/** Fura fork: rewrite `draft` per `instructions` as the user would send it. */
+	async revisePrompt(draft: string, instructions: string): Promise<string> {
+		const response = await this.#send({ type: "revise_prompt", draft, instructions }, 65_000);
+		return this.#getData<{ text: string }>(response).text;
+	}
+
+	/**
 	 * Get one stable, byte-bounded message page.
 	 */
 	async getMessagesPage(options: RpcMessagesPageOptions = {}): Promise<RpcMessagesPage> {

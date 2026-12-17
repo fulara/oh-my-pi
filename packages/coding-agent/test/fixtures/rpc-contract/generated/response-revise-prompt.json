@@ -1,0 +1,9 @@
+{
+  "id": "cmd-revise-prompt-1",
+  "type": "response",
+  "command": "revise_prompt",
+  "success": true,
+  "data": {
+    "text": "Fix the retry so it keeps holding the lock while it backs off."
+  }
+}

@@ -18,9 +18,11 @@ the patch is dropped or upstream supersedes it.
   - `set_active_tools`; per-prompt image counts for branching;
   - optional `clientMessageId` on `prompt`/`steer`/`follow_up`, kept through queues, skill expansion
     and persisted history;
-  - `get_state.cwd`: the directory the session actually runs in.
-- Resuming through a symlink alias of the current project is not treated as a cross-project cwd
-  change.
+  - `get_state.cwd`: the directory the session actually runs in;
+  - on-demand composer assists, side turns on the session's model and context that never enter
+    history and journal their usage (`predict_message`: up to four next-message alternatives;
+    `revise_prompt`: a draft rewritten per instructions in the user's voice, usage purpose
+    `prompt-revision`); both fail with `session_busy` while the session streams or compacts.
 - The `grep` tool description states that no matches is a successful result.
 - Processes are signalled only through an identity pinned at spawn or adoption, never by reopening
   a PID or falling back to a process group nothing pinned anchors; a missing identity is reported
@@ -45,8 +47,8 @@ the patch is dropped or upstream supersedes it.
 - When RPC stdout delivery fails (spool limit or spool I/O error, a stalled reader at shutdown, or a
   closed or broken stdout), the reason is also written to stderr as
   `RPC output delivery failed: …` before the process exits with code 1.
-- Background jobs record the owner's logical session (`ownerSessionId`) and originating tool call;
-  a hand-off to the parent (`transferJobs`) moves the job to the parent's session. Session-skill
+- Background jobs record the owner's logical session (`ownerSessionId`; the originating tool call is
+  upstream's `toolCallId`); a hand-off to the parent (`transferJobs`) moves the job to the parent's session. Session-skill
   guidance changes are a sanctioned prefix move (`notePrefixRewrite`). Idle recaps wait out a
   project move (`isProjectMoveHeld`).
 

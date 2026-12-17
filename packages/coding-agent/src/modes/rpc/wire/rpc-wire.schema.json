@@ -914,6 +914,28 @@
 				"clientOmit": []
 			},
 			{
+				"name": "predict_message",
+				"doc": "Predict the user's next message: up to four alternatives, most likely first; empty when the model has no confident guess. Fails while the session streams or compacts.",
+				"params": null,
+				"result": "PredictMessageResult",
+				"nullable": false,
+				"unwrap": "choices",
+				"timeoutMs": 65000,
+				"completion": null,
+				"clientOmit": []
+			},
+			{
+				"name": "revise_prompt",
+				"doc": "Rewrite `draft` per `instructions` as the user would send it, with the conversation as context. Fails while the session streams or compacts, or on an empty reply.",
+				"params": "RevisePromptParams",
+				"result": "RevisePromptResult",
+				"nullable": false,
+				"unwrap": "text",
+				"timeoutMs": 65000,
+				"completion": null,
+				"clientOmit": []
+			},
+			{
 				"name": "btw",
 				"doc": "Ask a side question, or a follow-up in topic `recordId`; returns the record once it is running.",
 				"params": "BtwParams",
@@ -8692,6 +8714,46 @@
 				"cursor",
 				"suggestion",
 				"accepted"
+			]
+		},
+		"PredictMessageResult": {
+			"type": "object",
+			"properties": {
+				"choices": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				}
+			},
+			"required": [
+				"choices"
+			]
+		},
+		"RevisePromptParams": {
+			"type": "object",
+			"properties": {
+				"draft": {
+					"type": "string"
+				},
+				"instructions": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"draft",
+				"instructions"
+			]
+		},
+		"RevisePromptResult": {
+			"type": "object",
+			"properties": {
+				"text": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"text"
 			]
 		},
 		"BtwParams": {

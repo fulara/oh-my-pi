@@ -4705,6 +4705,18 @@ class WireClient:
         params["accepted"] = accepted
         self._command("predict_word_feedback", params)
 
+    def predict_message(self) -> tuple[str, ...]:
+        """Predict the user's next message: up to four alternatives, most likely first; empty when the model has no confident guess. Fails while the session streams or compacts."""
+        params: dict[str, object] = {}
+        return required(expect_object(self._command("predict_message", params, timeout=65), "predict_message"), "choices", array(decode_str), "predict_message")
+
+    def revise_prompt(self, draft: str, instructions: str) -> str:
+        """Rewrite `draft` per `instructions` as the user would send it, with the conversation as context. Fails while the session streams or compacts, or on an empty reply."""
+        params: dict[str, object] = {}
+        params["draft"] = draft
+        params["instructions"] = instructions
+        return required(expect_object(self._command("revise_prompt", params, timeout=65), "revise_prompt"), "text", decode_str, "revise_prompt")
+
     def btw(self, question: str, *, record_id: str | None = None, inject: bool | None = None) -> BtwHistoryRecord:
         """Ask a side question, or a follow-up in topic `recordId`; returns the record once it is running."""
         params: dict[str, object] = {}
