@@ -2,10 +2,14 @@ import { afterEach, beforeEach, describe, expect, mock, test, vi } from "bun:tes
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
+import type { ImageContent } from "@oh-my-pi/pi-ai";
+import type { MockModel } from "@oh-my-pi/pi-ai/providers/mock";
+import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
 import { buildSkillPromptMessage, renderSkillPromptMessage } from "@oh-my-pi/pi-coding-agent/extensibility/skills";
 import {
 	dispatchRpcSkillPrompt,
 	type RpcSkillCommandSession,
+	runRpcSkillCommand,
 	tryRunRpcSkillCommand,
 } from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-mode";
 import {
@@ -14,16 +18,33 @@ import {
 } from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-prompt-results";
 import type { RpcPromptResultFrame } from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-types";
 import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { SKILL_PROMPT_MESSAGE_TYPE, USER_INTERRUPT_LABEL } from "@oh-my-pi/pi-coding-agent/session/messages";
+import {
+	SKILL_PROMPT_MESSAGE_TYPE,
+	USER_INTERRUPT_LABEL,
+	type CustomMessage,
+	type SkillPromptDetails,
+} from "@oh-my-pi/pi-coding-agent/session/messages";
 import * as imageLoading from "@oh-my-pi/pi-coding-agent/utils/image-loading";
 import { removeWithRetries, Snowflake, withTimeout } from "@oh-my-pi/pi-utils";
 import { createTestSession, disposeTestSessions, holdApiKey, onDispose } from "./helpers/t-agent-session-7";
+import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
+import { ReadTool } from "@oh-my-pi/pi-coding-agent/tools/read";
+import { useSessionHarness } from "./helpers/agent-session-9";
 
 type PromptCustomMessage = RpcSkillCommandSession["promptCustomMessage"];
 
 const BODY = "Review the supplied code carefully.";
 const image = { type: "image" as const, data: "fake-png", mimeType: "image/png" };
 const WAIT_MS = 5_000;
+const RED_PNG_BASE64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC";
+const BLUE_PNG_BASE64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYPgPAAEDAQAIicLsAAAAAElFTkSuQmCC";
+const harness = useSessionHarness();
+
+async function attachmentImage(data: string): Promise<ImageContent> {
+	// Stay inside the model's no-resize bounds so byte/order loss is observable.
+	const bytes = await new Bun.Image(Buffer.from(data, "base64")).resize(200, 200, { filter: "nearest" }).png().bytes();
+	return { type: "image", mimeType: "image/png", data: Buffer.from(bytes).toBase64() };
+}
 
 let dir: string;
 let skillPath: string;
@@ -343,5 +364,297 @@ describe("dispatchRpcSkillPrompt", () => {
 		const { session, calls } = recordingSession();
 		expect(await dispatch(session, { images: [image] })).toEqual({ agentInvoked: true });
 		expect(calls[0]?.[0].content).toEqual([{ type: "text", text: expect.stringContaining(BODY) }, image]);
+	});
+	// Fura fork: RPC skill prompts carry the client's message identity through queueing and reload.
+	test("persists exact client identities for consumed embedded skill prompts and duplicate queued skills", async () => {
+		const images = await Promise.all([
+			attachmentImage(
+				"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII=",
+			),
+			attachmentImage(RED_PNG_BASE64),
+		]);
+		const skill = {
+			name: "reviewer",
+			description: "Review code",
+			filePath: skillPath,
+			baseDir: dir,
+			source: "project",
+		};
+		const sessionManager = SessionManager.create(dir, path.join(dir, "sessions"));
+		const { session, mock } = harness.create({
+			mock: { responses: [{ content: ["Initial answer"] }, { content: ["Queued work consumed"] }] },
+			sessionManager,
+			skills: [skill],
+			skillsSettings: { enableSkillCommands: true },
+		});
+		session.setSteeringMode("all");
+		session.setFollowUpMode("all");
+		const consumed: CustomMessage<SkillPromptDetails>[] = [];
+		const errors: Error[] = [];
+		session.subscribe(event => {
+			if (
+				event.type === "message_end" &&
+				event.message.role === "custom" &&
+				event.message.customType === SKILL_PROMPT_MESSAGE_TYPE
+			) {
+				consumed.push(structuredClone(event.message) as CustomMessage<SkillPromptDetails>);
+			}
+		});
+		const results = new RpcPromptResults(session, () => {});
+		session.subscribe(event => results.observe(event));
+		const dispatch = (clientMessageId: string, streamingBehavior: "steer" | "followUp") =>
+			dispatchRpcSkillPrompt({
+				ticket: results.begin(`rpc-${clientMessageId}`),
+				clientMessageId,
+				session,
+				message: "fix this /skill:reviewer",
+				images,
+				streamingBehavior,
+				results,
+				onError: error => errors.push(error),
+				extensionUserMessageTracker: new RpcExtensionUserMessageTracker(),
+			});
+		const prebuilt = await buildSkillPromptMessage(skill, { args: "fix this" }, "user");
+		prebuilt.details.clientMessageId = "untrusted-source-id";
+		let injected = false;
+		session.agent.setOnBeforeYield(async () => {
+			if (injected) return;
+			injected = true;
+			const clock = vi.spyOn(Date, "now").mockReturnValue(1_700_000_000_000);
+			try {
+				await dispatch("client-steer", "steer");
+				// ACK is not queue admission: images normalize asynchronously.
+				await settleUntil(() =>
+					session.agent
+						.peekSteeringQueue()
+						.some(message => message.role === "custom" && message.customType === SKILL_PROMPT_MESSAGE_TYPE),
+				);
+				await dispatch("client-follow-up", "followUp");
+				// Source/prebuilt metadata cannot override runtime correlation or
+				// claim an identity when the caller supplied none.
+				await runRpcSkillCommand(
+					session,
+					{ skill, args: "fix this" },
+					"steer",
+					prebuilt,
+					undefined,
+					undefined,
+					undefined,
+					"runtime-id",
+				);
+				await runRpcSkillCommand(session, { skill, args: "fix this" }, "steer", prebuilt);
+			} finally {
+				clock.mockRestore();
+			}
+			// The RPC acknowledgement precedes async queue preparation. Wait for
+			// that preparation, while keeping the loop blocked before consumption.
+			await settleUntil(
+				() =>
+					[...session.agent.peekSteeringQueue(), ...session.agent.peekFollowUpQueue()].filter(
+						message => message.role === "custom" && message.customType === SKILL_PROMPT_MESSAGE_TYPE,
+					).length === 4,
+			);
+			expect(consumed.map(message => message.details?.clientMessageId)).toEqual(["client-root"]);
+		});
+		try {
+			await dispatch("client-root", "steer");
+			await settleUntil(() => consumed.length === 5 || errors.length > 0);
+			await session.waitForIdle();
+			await session.dispose();
+			expect(errors).toEqual([]);
+			const expectedIds = ["client-root", "client-steer", "runtime-id", undefined, "client-follow-up"];
+			expect(consumed.map(message => message.details?.clientMessageId)).toEqual(expectedIds);
+			for (const message of consumed.filter(message =>
+				["client-root", "client-steer", "client-follow-up"].includes(message.details?.clientMessageId ?? ""),
+			)) {
+				expect(Array.isArray(message.content)).toBe(true);
+				if (typeof message.content === "string") throw new Error("RPC skill dropped image attachments");
+				expect(message.content.filter(block => block.type === "image")).toEqual(images);
+				expect(message.content[0]?.type).toBe("text");
+			}
+			const firstUserMessage = mock.calls[0]?.context.messages.find(message => message.role === "user");
+			if (!firstUserMessage || typeof firstUserMessage.content === "string") {
+				throw new Error("Provider request omitted the skill image content");
+			}
+			expect(firstUserMessage.content.filter(block => block.type === "image")).toEqual(images);
+			for (const message of consumed) {
+				expect(message.display).toBe(true);
+				expect(message.attribution).toBe("user");
+				expect(message.details?.args).toBe("fix this");
+				expect(message.content).not.toContain("untrusted-source-id");
+			}
+			const steer = consumed.find(message => message.details?.clientMessageId === "client-steer")!;
+			const followUp = consumed.find(message => message.details?.clientMessageId === "client-follow-up")!;
+			expect(steer.timestamp).toBe(followUp.timestamp);
+			expect(steer.content).toEqual(followUp.content);
+			for (const call of mock.calls) {
+				const providerContent = JSON.stringify(call.context.messages.map(message => message.content));
+				for (const id of [...expectedIds, "untrusted-source-id"]) {
+					if (id !== undefined) expect(providerContent).not.toContain(id);
+				}
+			}
+			const sessionFile = sessionManager.getSessionFile();
+			if (!sessionFile) throw new Error("Expected persisted session file");
+			const reopened = await SessionManager.open(sessionFile);
+			try {
+				const entries = reopened
+					.getBranch()
+					.flatMap(entry =>
+						entry.type === "custom_message" && entry.customType === SKILL_PROMPT_MESSAGE_TYPE ? [entry] : [],
+					);
+				expect(entries.map(entry => (entry.details as SkillPromptDetails).clientMessageId)).toEqual(expectedIds);
+				expect(entries.map(entry => entry.content)).toEqual(consumed.map(message => message.content));
+			} finally {
+				await reopened.close();
+			}
+		} finally {
+			await session.dispose();
+		}
+	});
+});
+
+// Fura fork: RPC skill images stay readable as `attachment://` images after the turn idles.
+describe("RPC skill attachment reads after idle", () => {
+	let session: AgentSession;
+	let mock: MockModel;
+	let readTool: ReadTool;
+	let red: ImageContent;
+	let blue: ImageContent;
+	let errors: Error[];
+	let results: RpcPromptResults;
+
+	beforeEach(async () => {
+		[red, blue] = await Promise.all([attachmentImage(RED_PNG_BASE64), attachmentImage(BLUE_PNG_BASE64)]);
+		errors = [];
+		const settings = Settings.isolated({
+			"compaction.enabled": false,
+			"images.autoResize": false,
+			"images.describeForTextModels": false,
+		});
+		const sessionManager = SessionManager.create(dir, path.join(dir, "sessions"));
+		({ session, mock } = harness.create({
+			sessionManager,
+			settings,
+			skills: [
+				{ name: "reviewer", description: "Review code", filePath: skillPath, baseDir: dir, source: "project" },
+			],
+			skillsSettings: { enableSkillCommands: true },
+		}));
+		results = new RpcPromptResults(session, () => {});
+		session.subscribe(event => results.observe(event));
+		readTool = new ReadTool({
+			cwd: dir,
+			hasUI: false,
+			settings,
+			sessionManager,
+			getSessionFile: () => sessionManager.getSessionFile() ?? null,
+			getSessionSpawns: () => "*",
+			getActiveModel: () => session.model,
+			getImageAttachments: () => session.getImageAttachments(),
+		});
+	});
+
+	afterEach(async () => {
+		await session?.dispose();
+	});
+
+	async function dispatch(images?: ImageContent[]): Promise<void> {
+		const previousCalls = mock.calls.length;
+		expect(
+			await dispatchRpcSkillPrompt({
+				ticket: results.begin(`attachment-${previousCalls}`),
+				session,
+				message: "/skill:reviewer inspect",
+				images,
+				streamingBehavior: undefined,
+				results,
+				onError: error => errors.push(error),
+				extensionUserMessageTracker: new RpcExtensionUserMessageTracker(),
+			}),
+		).toEqual({ agentInvoked: true });
+		// The RPC acknowledgement precedes dispatch. Do not mistake it for idle.
+		await settleUntil(() => mock.calls.length > previousCalls || errors.length > 0);
+		await session.waitForIdle();
+		expect(errors).toEqual([]);
+	}
+
+	function expectLatestProviderImages(expected: ImageContent[]): void {
+		const call = mock.calls.at(-1);
+		if (!call) throw new Error("Expected a controlled provider call");
+		const imageGroups = call.context.messages.flatMap(message => {
+			if (!Array.isArray(message.content)) return [];
+			const images = message.content.filter(block => block.type === "image");
+			return images.length > 0 ? [images] : [];
+		});
+		expect(imageGroups.at(-1) ?? []).toEqual(expected);
+	}
+
+	async function expectAttachmentReads(expected: ImageContent[]): Promise<void> {
+		await session.waitForIdle();
+		for (const [index, image] of expected.entries()) {
+			const result = await readTool.execute(`read-${index}`, { path: `attachment://${index + 1}` });
+			expect(result.content.filter(block => block.type === "image")).toEqual([image]);
+		}
+		await expect(
+			readTool.execute("read-unavailable", { path: `attachment://${expected.length + 1}` }),
+		).rejects.toThrow("Could not resolve image attachment");
+	}
+
+	test("reads a fresh BLUE RPC skill image after idle", async () => {
+		await dispatch([blue]);
+		expectLatestProviderImages([blue]);
+		await expectAttachmentReads([blue]);
+	});
+
+	test("reads BLUE from the latest skill instead of an older ordinary RED image", async () => {
+		await session.prompt("Inspect red", { images: [red] });
+		await session.waitForIdle();
+		expectLatestProviderImages([red]);
+		await expectAttachmentReads([red]);
+		await dispatch([blue]);
+		expectLatestProviderImages([blue]);
+		await expectAttachmentReads([blue]);
+	});
+
+	test.each(["user", "developer"] as const)("preserves ordinary %s image attachments", async role => {
+		await dispatch([blue]);
+		await session.prompt("Inspect red", { images: [red], synthetic: role === "developer" });
+		await session.waitForIdle();
+		expectLatestProviderImages([red]);
+		await expectAttachmentReads([red]);
+	});
+
+	test("preserves multiple skill image order across later text-only prompts", async () => {
+		await dispatch([blue, red]);
+		expectLatestProviderImages([blue, red]);
+		await expectAttachmentReads([blue, red]);
+		await dispatch();
+		await session.prompt("Continue without another image");
+		await session.waitForIdle();
+		expectLatestProviderImages([blue, red]);
+		await expectAttachmentReads([blue, red]);
+	});
+
+	test.each([
+		{ name: "hidden user skill", customType: SKILL_PROMPT_MESSAGE_TYPE, display: false, attribution: "user" },
+		{ name: "autoload skill", customType: SKILL_PROMPT_MESSAGE_TYPE, display: false, attribution: "agent" },
+		{ name: "visible agent skill", customType: SKILL_PROMPT_MESSAGE_TYPE, display: true, attribution: "agent" },
+		{ name: "unattributed skill", customType: SKILL_PROMPT_MESSAGE_TYPE, display: true, attribution: undefined },
+		{ name: "unrelated visible custom", customType: "test-injection", display: true, attribution: "user" },
+	] as const)("excludes $name images from attachment reads", async ({ name: _name, ...message }) => {
+		const injection = {
+			...message,
+			content: [{ type: "text" as const, text: "/skill:reviewer inspect this image" }, red],
+		};
+		await session.promptCustomMessage(injection);
+		await session.waitForIdle();
+		// These images may reach provider context, but are not user attachments.
+		expectLatestProviderImages([red]);
+		await expectAttachmentReads([]);
+		await dispatch([blue]);
+		await session.promptCustomMessage(injection);
+		await session.waitForIdle();
+		expectLatestProviderImages([red]);
+		await expectAttachmentReads([blue]);
 	});
 });

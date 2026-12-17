@@ -2312,6 +2312,7 @@ async function prepareProviderCall(
 	// Read with the model: a host prompt rebuild can flip pruning during the awaits below.
 	const pruneToolDescriptions = config.getPruneToolDescriptions?.() ?? !!config.pruneToolDescriptions;
 	let messages = context.messages;
+	if (config.transformMainContext) messages = config.transformMainContext(messages);
 	if (config.transformContext) {
 		messages = await config.transformContext(messages, signal);
 	}

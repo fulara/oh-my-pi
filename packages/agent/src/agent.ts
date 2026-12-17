@@ -440,6 +440,7 @@ export class Agent {
 	#detachController?: AbortController;
 	#convertToLlm: AgentLoopConfig["convertToLlm"];
 	#transformContext?: (messages: AgentMessage[], signal?: AbortSignal) => Promise<AgentMessage[]>;
+	#contextTransforms = new Set<(messages: AgentMessage[]) => AgentMessage[]>();
 	#transformProviderContext?: AgentOptions["transformProviderContext"];
 	#transformSideProviderContext?: AgentOptions["transformSideProviderContext"];
 	#sentToolDefinitions = new SentToolDefinitions();
@@ -1308,6 +1309,13 @@ export class Agent {
 		const registration = (signal: AbortSignal | undefined, context: AgentContext) => hook(signal, context);
 		this.#beforeModelCallHooks.add(registration);
 		return () => this.#beforeModelCallHooks.delete(registration);
+	}
+
+	/** Register a synchronous main-request transform (never a live-steering batch) before the configured async transform. */
+	addContextTransform(transform: (messages: AgentMessage[]) => AgentMessage[]): () => void {
+		const registration = (messages: AgentMessage[]) => transform(messages);
+		this.#contextTransforms.add(registration);
+		return () => this.#contextTransforms.delete(registration);
 	}
 
 	async #runBeforeModelCallHooks(signal: AbortSignal | undefined, context: AgentContext): Promise<void> {
@@ -2389,6 +2397,10 @@ export class Agent {
 			transformProviderContext: this.#transformProviderContext,
 			sentToolDefinitions: this.#sentToolDefinitions,
 			transformContext: this.#transformContext,
+			transformMainContext: messages => {
+				for (const transform of this.#contextTransforms) messages = transform(messages);
+				return messages;
+			},
 			onPayload: this.#onPayload,
 			onResponse: this.#onResponse,
 			onSseEvent: this.#onSseEvent,

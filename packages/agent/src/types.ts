@@ -369,6 +369,12 @@ export interface AgentLoopConfig extends SimpleStreamOptions, AgentToolCallingOp
 	transformContext?: (messages: AgentMessage[], signal?: AbortSignal) => Promise<AgentMessage[]>;
 
 	/**
+	 * Fura fork: synchronous transform applied before {@link transformContext} to a main request's
+	 * full context only, never to a live-steering batch.
+	 */
+	transformMainContext?: (messages: AgentMessage[]) => AgentMessage[];
+
+	/**
 	 * Optional transform applied to the final provider context after conversion
 	 * and normalization, but before telemetry capture and provider send.
 	 */
