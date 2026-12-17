@@ -18,7 +18,7 @@
  * the probe down instead of leaking the subprocess.
  */
 
-import { Process } from "@oh-my-pi/pi-natives";
+import * as ptree from "@oh-my-pi/pi-utils/ptree";
 
 /** Wall-clock ceiling for a runtime-availability probe when no smaller bound is supplied. */
 export const DEFAULT_PROBE_TIMEOUT_MS = 10_000;
@@ -78,52 +78,19 @@ export async function runBoundedProbe(
 	}
 	const ceiling = Math.max(timeoutCeilingMs ?? 0, DEFAULT_PROBE_TIMEOUT_MS);
 	const bound = Math.min(timeoutMs && timeoutMs > 0 ? timeoutMs : ceiling, ceiling);
-	const detached = process.platform !== "win32";
-	const proc = Bun.spawn(command, {
+	// Reuse the process utility's pinned identity and guarded tree teardown.
+	const proc = ptree.spawn(command, {
 		cwd,
 		env,
 		stdin: "ignore",
-		stdout: "ignore",
-		stderr: "ignore",
-		windowsHide: true,
-		detached,
+		detached: process.platform !== "win32",
+		signal,
+		timeout: bound,
 	});
-	const root = detached ? null : Process.fromPid(proc.pid);
-	let timedOut = false;
-	let aborted = false;
-	const forceKill = (): void => {
-		if (detached) {
-			// Bun makes the spawned PID the group ID. Signal it even if the
-			// leader has exited, because its interpreter can still be in the group.
-			if (Process.killGroup(proc.pid)) return;
-		} else {
-			root?.killTree();
-			if (root?.status() === "exited") return;
-		}
-		// If native teardown could not reach the root, use the original Bun
-		// spawn handle rather than trying to reopen its numeric PID.
-		try {
-			proc.kill("SIGKILL");
-		} catch {
-			// Already exited; nothing to reap.
-		}
-	};
-	const timer = setTimeout(() => {
-		timedOut = true;
-		forceKill();
-	}, bound);
-	const onAbort = (): void => {
-		aborted = true;
-		forceKill();
-	};
-	signal?.addEventListener("abort", onAbort, { once: true });
-	try {
-		const exitCode = await proc.exited;
-		return { exitCode: timedOut || aborted ? null : exitCode, timedOut, aborted };
-	} finally {
-		clearTimeout(timer);
-		signal?.removeEventListener("abort", onAbort);
-	}
+	const result = await proc.wait({ allowNonZero: true, allowAbort: true });
+	const timedOut = result.exitError instanceof ptree.TimeoutError;
+	const aborted = !timedOut && result.exitError instanceof ptree.AbortError;
+	return { exitCode: timedOut || aborted ? null : result.exitCode, timedOut, aborted };
 }
 
 /** A single interpreter candidate to probe, plus the label used in failure messages. */

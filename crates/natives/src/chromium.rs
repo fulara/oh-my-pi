@@ -40,12 +40,33 @@ pub fn chromium_processes(executable: String, binary_name: String) -> Vec<Chromi
 /// the session. macOS gets a quit Apple event, Linux SIGTERM.
 #[napi]
 pub fn chromium_exit(executable: String, binary_name: String) -> u32 {
-	let browsers: Vec<u32> = imp::processes(&executable, &binary_name)
+	imp::exit(&executable, &binary_name)
+}
+
+/// Kills every process of the browser at `executable` (helpers included);
+/// returns how many it killed.
+///
+/// Fura fork: each process is killed through the identity held since it was
+/// listed (a pinned signal on Unix, the handle opened while listing on
+/// Windows), never by reopening its numeric pid.
+#[napi]
+pub fn chromium_kill(executable: String, binary_name: String) -> u32 {
+	imp::kill(&executable, &binary_name)
+}
+
+/// Pids of the browser instances among `processes`: those without `--type=`.
+#[cfg(any(windows, target_os = "macos"))]
+fn instance_pids(processes: Vec<ChromiumProcess>) -> Vec<u32> {
+	processes
 		.into_iter()
 		.filter(|process| !process.command.contains("--type="))
 		.map(|process| process.pid)
-		.collect();
-	imp::ask_to_quit(&browsers)
+		.collect()
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn count(sent: usize) -> u32 {
+	u32::try_from(sent).unwrap_or(u32::MAX)
 }
 
 /// Chrome's device id for preference authenticators
@@ -60,7 +81,9 @@ pub fn chromium_device_id() -> String {
 
 #[cfg(windows)]
 mod imp {
-	use std::{collections::HashSet, ptr, ptr::with_exposed_provenance_mut};
+	use std::{
+		collections::HashSet, os::windows::io::OwnedHandle, ptr, ptr::with_exposed_provenance_mut,
+	};
 
 	use omp_builtins::proc_sys as sys;
 	use windows_sys::{
@@ -82,7 +105,7 @@ mod imp {
 		core::{BOOL, PWSTR},
 	};
 
-	use super::ChromiumProcess;
+	use super::{ChromiumProcess, instance_pids};
 
 	/// `IDC_EXIT` in `chrome/app/chrome_command_ids.h`.
 	const IDC_EXIT: usize = 34031;
@@ -93,18 +116,42 @@ mod imp {
 	const MAX_PATH_UNITS: usize = 32_768;
 
 	pub fn processes(executable: &str, _binary_name: &str) -> Vec<ChromiumProcess> {
+		matching(executable, sys::PROCESS_QUERY_LIMITED_INFORMATION)
+			.into_iter()
+			.map(|(pid, process)| ChromiumProcess {
+				pid,
+				command: sys::command_line(&process).unwrap_or_default(),
+			})
+			.collect()
+	}
+
+	pub fn exit(executable: &str, binary_name: &str) -> u32 {
+		ask_to_quit(&instance_pids(processes(executable, binary_name)))
+	}
+
+	/// Terminates through the handle that matched the image, so a reused pid
+	/// is never reached.
+	pub fn kill(executable: &str, _binary_name: &str) -> u32 {
+		let access = sys::PROCESS_QUERY_LIMITED_INFORMATION | sys::PROCESS_TERMINATE;
+		let killed = matching(executable, access)
+			.iter()
+			.filter(|(_, process)| sys::terminate(process))
+			.count();
+		u32::try_from(killed).unwrap_or(u32::MAX)
+	}
+
+	/// The caller's-session processes whose image is `executable`, each with
+	/// the handle (opened with `access`) its image was read through.
+	fn matching(executable: &str, access: u32) -> Vec<(u32, OwnedHandle)> {
 		let wanted: Vec<u16> = executable.encode_utf16().collect();
 		let session = session_of(std::process::id());
 		let mut image = vec![0u16; MAX_PATH_UNITS];
 		sys::processes()
 			.filter(|entry| session.is_none_or(|own| session_of(entry.pid) == Some(own)))
 			.filter_map(|entry| {
-				let process = sys::open_process(entry.pid, sys::PROCESS_QUERY_LIMITED_INFORMATION)?;
+				let process = sys::open_process(entry.pid, access)?;
 				let found = sys::image_path(&process, &mut image)?;
-				same_ignoring_case(found, &wanted).then(|| ChromiumProcess {
-					pid:     entry.pid,
-					command: sys::command_line(&process).unwrap_or_default(),
-				})
+				same_ignoring_case(found, &wanted).then_some((entry.pid, process))
 			})
 			.collect()
 	}
@@ -260,9 +307,9 @@ mod imp {
 	use objc2_app_kit::NSRunningApplication;
 	use objc2_core_foundation::{CFRetained, CFString, CFType};
 	use omp_builtins::proc_sys::{self as sys, PATH_CAPACITY};
-	use omp_shell::sys::proc::{self, ProcState};
+	use omp_shell::sys::proc::{self, ProcInfo, ProcState};
 
-	use super::ChromiumProcess;
+	use super::{ChromiumProcess, count, instance_pids};
 
 	#[link(name = "IOKit", kind = "framework")]
 	unsafe extern "C" {
@@ -278,6 +325,29 @@ mod imp {
 	}
 
 	pub fn processes(executable: &str, _binary_name: &str) -> Vec<ChromiumProcess> {
+		matching(executable)
+			.into_iter()
+			.filter_map(|p| {
+				Some(ChromiumProcess {
+					pid:     u32::try_from(p.pid).ok()?,
+					command: sys::args(p.pid).join(" "),
+				})
+			})
+			.collect()
+	}
+
+	pub fn exit(executable: &str, binary_name: &str) -> u32 {
+		ask_to_quit(&instance_pids(processes(executable, binary_name)))
+	}
+
+	/// SIGKILLs each listed process through its pinned identity.
+	pub fn kill(executable: &str, _binary_name: &str) -> u32 {
+		count(proc::signal_each(&matching(executable), libc::SIGKILL))
+	}
+
+	/// The caller's live processes whose image is `executable` or lies in its
+	/// app bundle.
+	fn matching(executable: &str) -> Vec<ProcInfo> {
 		// Helpers run from apps nested in the browser's own bundle.
 		const BUNDLE_END: &str = ".app/";
 		let bundle = executable
@@ -297,17 +367,11 @@ mod imp {
 					None => found == executable.as_bytes(),
 				})
 			})
-			.filter_map(|p| {
-				Some(ChromiumProcess {
-					pid:     u32::try_from(p.pid).ok()?,
-					command: sys::args(p.pid).join(" "),
-				})
-			})
 			.collect()
 	}
 
 	/// Sends each of `pids` the quit Apple event, as the Quit menu item would.
-	pub fn ask_to_quit(pids: &[u32]) -> u32 {
+	fn ask_to_quit(pids: &[u32]) -> u32 {
 		let asked = pids
 			.iter()
 			.filter_map(|&pid| {
@@ -351,11 +415,42 @@ mod imp {
 	use std::{ffi::OsStr, fs, os::unix::fs::MetadataExt, path::PathBuf};
 
 	use omp_builtins::proc_sys as sys;
-	use omp_shell::sys::proc::{self, ProcState};
+	use omp_shell::sys::proc::{self, ProcInfo, ProcState};
 
-	use super::ChromiumProcess;
+	use super::{ChromiumProcess, count};
 
 	pub fn processes(executable: &str, binary_name: &str) -> Vec<ChromiumProcess> {
+		matching(executable, binary_name)
+			.into_iter()
+			.filter_map(|(p, command)| {
+				Some(ChromiumProcess { pid: u32::try_from(p.pid).ok()?, command })
+			})
+			.collect()
+	}
+
+	/// SIGTERMs each instance (no `--type=`) through its pinned identity,
+	/// which Chrome handles as a clean exit.
+	pub fn exit(executable: &str, binary_name: &str) -> u32 {
+		let found = matching(executable, binary_name);
+		count(proc::signal_each(
+			found
+				.iter()
+				.filter(|(_, command)| !command.contains("--type="))
+				.map(|(p, _)| p),
+			libc::SIGTERM,
+		))
+	}
+
+	/// SIGKILLs each listed process through its pinned identity.
+	pub fn kill(executable: &str, binary_name: &str) -> u32 {
+		count(proc::signal_each(
+			matching(executable, binary_name).iter().map(|(p, _)| p),
+			libc::SIGKILL,
+		))
+	}
+
+	/// The caller's live browser processes with their command lines.
+	fn matching(executable: &str, binary_name: &str) -> Vec<(ProcInfo, String)> {
 		// SAFETY: getuid cannot fail.
 		let uid = unsafe { libc::getuid() };
 		proc::list()
@@ -365,13 +460,7 @@ mod imp {
 			.filter(|p| fs::metadata(format!("/proc/{}", p.pid)).is_ok_and(|meta| meta.uid() == uid))
 			.filter_map(|p| {
 				let command = sys::cmdline(p.pid)?;
-				if !is_browser(executable, binary_name, p.pid, &command) {
-					return None;
-				}
-				Some(ChromiumProcess {
-					pid:     u32::try_from(p.pid).ok()?,
-					command: command.join(" "),
-				})
+				is_browser(executable, binary_name, p.pid, &command).then(|| (p, command.join(" ")))
 			})
 			.collect()
 	}
@@ -412,17 +501,6 @@ mod imp {
 		fs::read_link(format!("/proc/{pid}/exe")).ok()
 	}
 
-	/// Sends each of `pids` SIGTERM, which Chrome handles as a clean exit.
-	pub fn ask_to_quit(pids: &[u32]) -> u32 {
-		let asked = pids
-			.iter()
-			.filter_map(|&pid| i32::try_from(pid).ok())
-			// SAFETY: kill takes plain values; a pid that exited only makes it fail.
-			.filter(|&pid| unsafe { libc::kill(pid, libc::SIGTERM) } == 0)
-			.count();
-		u32::try_from(asked).unwrap_or(u32::MAX)
-	}
-
 	#[allow(
 		clippy::missing_const_for_fn,
 		reason = "the macOS and Windows lookups call the OS; const here would make the #[napi] \
@@ -443,7 +521,11 @@ mod imp {
 		Vec::new()
 	}
 
-	pub const fn ask_to_quit(_pids: &[u32]) -> u32 {
+	pub const fn exit(_executable: &str, _binary_name: &str) -> u32 {
+		0
+	}
+
+	pub const fn kill(_executable: &str, _binary_name: &str) -> u32 {
 		0
 	}
 

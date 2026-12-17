@@ -3,12 +3,22 @@ import { describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { Process } from "@oh-my-pi/pi-natives";
-import { AbortError, type ChildProcess, exec, spawn } from "@oh-my-pi/pi-utils/ptree";
+import { Process, ProcessStatus } from "@oh-my-pi/pi-natives";
+import { AbortError, type ChildProcess, type ExecResult, exec, spawn } from "@oh-my-pi/pi-utils/ptree";
 
 const BLOCK_FOREVER = `${JSON.stringify(process.execPath)} -e 'Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0)'`;
 const IDLE = [process.execPath, "-e", "console.log('ready'); setInterval(() => {}, 1000)"];
 const onWindows = process.platform === "win32";
+
+/**
+ * Fura fork: once a detached root exits, its PGID no longer proves ownership, so the abort reports a refused
+ * cleanup instead of signalling that group; the descendant keeps running until the fixture kills it by identity.
+ */
+function expectRefusedGroupCleanup(result: ExecResult, orphan: Process): void {
+	expect(result.exitError).toBeInstanceOf(AbortError);
+	expect(result.exitError?.message).toContain("cleanup refused");
+	expect(orphan.status(), "an unproven process group must not be signalled").toBe(ProcessStatus.Running);
+}
 
 async function nextTurn(): Promise<void> {
 	const { promise, resolve } = Promise.withResolvers<void>();
@@ -114,8 +124,7 @@ describe("ptree signal abort handling", () => {
 				const result = await outcome;
 				expect(result.exitError).toBeInstanceOf(AbortError);
 				expect(result.stdout).toBe("token\n");
-				if (detached)
-					expect(await descendant.waitForExit(), "the detached descendant must be terminated").toBe(true);
+				if (detached) expectRefusedGroupCleanup(result, descendant);
 			});
 		},
 	);
@@ -131,8 +140,7 @@ describe("ptree signal abort handling", () => {
 				controller.abort("abort before wait starts");
 				const outcome = child.wait({ allowAbort: true });
 				expect(child.exitReason).toBeInstanceOf(AbortError);
-				expect((await outcome).exitError).toBeInstanceOf(AbortError);
-				expect(await descendant.waitForExit(), "the detached descendant must be terminated").toBe(true);
+				expectRefusedGroupCleanup(await outcome, descendant);
 			});
 		},
 	);
@@ -166,8 +174,7 @@ describe("ptree signal abort handling", () => {
 				const descendant = await orphan();
 				controller.abort("abort while a read is open");
 				expect(child.exitReason).toBeInstanceOf(AbortError);
-				expect((await outcome).exitError).toBeInstanceOf(AbortError);
-				expect(await descendant.waitForExit(), "the detached descendant must be terminated").toBe(true);
+				expectRefusedGroupCleanup(await outcome, descendant);
 			},
 		);
 	});

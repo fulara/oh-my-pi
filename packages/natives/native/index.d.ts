@@ -878,6 +878,11 @@ export declare class Process {
   static fromPath(path: string): Array<Process>
   /** Operating-system process identifier for this process reference. */
   get pid(): number
+  /**
+   * Opaque identity of the pinned process instance, stable after exit.
+   * Includes OS boot/start identity; equality is not permission to signal.
+   */
+  identity(): string
   /** Parent process id for this process, when available. */
   get ppid(): number | null
   /** Launch arguments for this process. */
@@ -902,6 +907,7 @@ export declare class Process {
    * signal abstraction, so the `signal` argument is ignored and the entire
    * tree is hard-killed via `TerminateProcess`. Defaults to the POSIX
    * hard-kill signal.
+   * Refuses the host and, on Unix, its live ancestors (returns zero).
    */
   killTree(signal?: number | undefined | null): number
   /**
@@ -909,6 +915,7 @@ export declare class Process {
    *
    * By default this waits 1000ms after polite termination before
    * hard-killing. Pass `graceful_ms < 0` to skip the graceful phase.
+   * Refuses the host and, on Unix, its live ancestors (returns `false`).
    */
   terminate(options?: ProcessTerminateOptions | undefined | null): Promise<boolean>
   /**
@@ -943,6 +950,11 @@ export declare class PtySession {
   /** Process id of the running session's child. */
   pid(): number | null
   /**
+   * The running session's child as pinned at spawn or resume, before
+   * anything could reap it (Fura fork). Null once the run ended.
+   */
+  pinnedProcess(): Process | null
+  /**
    * Whether the program in the terminal waits on the user's keys.
    *
    * `true` while echo is off (a password prompt such as `sudo`'s, or a
@@ -976,6 +988,12 @@ export declare class PtySession {
   resize(cols: number, rows: number): void
   /** Force-kill the active PTY command. */
   kill(): void
+  /**
+   * Send `signal` to the PTY command's tree through the identity pinned
+   * when it was spawned or adopted, never by a PID or process-group lookup
+   * (Fura fork). The run keeps going; its exit is reported as usual.
+   */
+  signal(signal: number): void
   /**
    * Stop reading output without closing the master. Resolves once every
    * chunk read before the pause has been delivered to `onChunk`, including
@@ -2221,6 +2239,16 @@ export declare function chromiumDeviceId(): string
  * the session. macOS gets a quit Apple event, Linux SIGTERM.
  */
 export declare function chromiumExit(executable: string, binaryName: string): number
+
+/**
+ * Kills every process of the browser at `executable` (helpers included);
+ * returns how many it killed.
+ *
+ * Fura fork: each process is killed through the identity held since it was
+ * listed (a pinned signal on Unix, the handle opened while listing on
+ * Windows), never by reopening its numeric pid.
+ */
+export declare function chromiumKill(executable: string, binaryName: string): number
 
 /** A running process of a Chromium browser. */
 export interface ChromiumProcess {

@@ -1,7 +1,7 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { Process } from "@oh-my-pi/pi-natives";
+import { Process, ProcessStatus } from "@oh-my-pi/pi-natives";
 import { isBunTestRuntime } from "@oh-my-pi/pi-utils/env";
 import {
 	$which,
@@ -160,7 +160,7 @@ function headlessScreenInfo(window: { width: number; height: number }, platform:
 /** How long a pipe-launched Chromium may take to publish its DevTools port after launch. */
 const DEVTOOLS_ACTIVE_PORT_TIMEOUT_MS = 10_000;
 /** Upper bound on `browser.close()`, which resolves only once Chromium exits; a wedged one never does (issue #5260). */
-const HEADLESS_CLOSE_TIMEOUT_MS = 5_000;
+export const HEADLESS_CLOSE_TIMEOUT_MS = 5_000;
 
 /**
  * Lazy-import puppeteer while hiding the user's cwd from cosmiconfig. The
@@ -1125,24 +1125,48 @@ export async function launchHeadlessBrowser(opts: LaunchHeadlessOptions): Promis
  * Testing 150 on macOS 27 outlives both `Browser.close` and SIGTERM) the close
  * timeout plus the SIGTERM grace on every close. A caller-supplied profile
  * (`userDataDir` undefined) gets `browser.close()` first, force-killing the
- * tree when that hangs.
+ * tree when that hangs. Kills go only through the identity pinned here, while
+ * Node still holds this host's child unreaped, so the PID cannot name another process.
  */
 export async function closeLaunchedBrowser({
 	browser,
 	userDataDir,
 }: Pick<LaunchHeadlessResult, "browser" | "userDataDir">): Promise<void> {
-	const pid = browser.process()?.pid;
-	if (userDataDir !== undefined) {
-		if (pid !== undefined) await killTreeOnce(pid).catch(() => undefined);
-		await removeUserDataDir(userDataDir);
-		return;
+	const child = browser.process();
+	let owned: Process | null = null;
+	if (child?.pid !== undefined && child.exitCode === null && child.signalCode === null) {
+		try {
+			const pinned = Process.fromPid(child.pid);
+			owned = pinned?.ppid === process.pid ? pinned : null;
+		} catch (error) {
+			// Still close through Puppeteer; only the forced kill needs the pinned identity.
+			logger.warn("Cannot pin headless browser for cleanup", { pid: child.pid, error: toError(error).message });
+		}
 	}
-	try {
-		await withTimeout(browser.close(), HEADLESS_CLOSE_TIMEOUT_MS, "Timed out closing headless browser");
-	} catch (err) {
-		logger.debug("Failed to close headless browser; force-killing", { error: toError(err).message });
-		if (pid !== undefined) await gracefulKillTreeOnce(pid).catch(() => undefined);
+	let closed: boolean;
+	if (userDataDir !== undefined && owned) {
+		closed = await killTreeOnce(owned).then(
+			() => true,
+			() => false,
+		);
+	} else {
+		try {
+			await withTimeout(browser.close(), HEADLESS_CLOSE_TIMEOUT_MS, "Timed out closing headless browser");
+			closed = true;
+		} catch (err) {
+			logger.debug("Failed to close headless browser; force-killing", { error: toError(err).message });
+			closed =
+				owned !== null &&
+				(await gracefulKillTreeOnce(owned).then(
+					() => true,
+					() => false,
+				));
+		}
 	}
+	if (userDataDir === undefined) return;
+	// Fura fork: a browser that may still run keeps its profile; the exit cleanup tries again.
+	if (closed) await removeUserDataDir(userDataDir);
+	else warnProfileLeft(userDataDir, "the browser may still be running");
 }
 
 /**
@@ -1300,7 +1324,20 @@ export async function createOwnedProfile(prefix: string, running: () => Browser 
 			// already exited is left alone: the OS may have given its pid to another process.
 			const child = running()?.process();
 			if (child?.pid !== undefined && child.exitCode === null && child.signalCode === null) {
-				Process.fromPid(child.pid)?.killTree();
+				// Null: it is already dead and only its exit event is outstanding.
+				const browser = Process.fromPid(child.pid);
+				// Fura fork: a browser that is not provably ours, or that refused the kill, keeps its profile.
+				if (
+					browser &&
+					(browser.ppid !== process.pid ||
+						(browser.killTree() === 0 && browser.status() === ProcessStatus.Running))
+				) {
+					warnProfileLeft(
+						dir,
+						`browser PID ${child.pid} was not killed: not provably this host's child, or refused`,
+					);
+					return;
+				}
 			}
 			removeSyncWithRetries(dir);
 		} catch (error) {

@@ -83,6 +83,8 @@ export interface UnitSnapshot {
 	restartCount: number;
 	outputBytes: number;
 	owner?: string;
+	/** Fura fork: originating tool call, when a tool started the service. */
+	readonly toolCallId?: string;
 	readyMatch?: string;
 	/** Readiness conditions still unmet while `state` is `starting`. */
 	readyPending?: ("log" | "port")[];

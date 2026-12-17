@@ -31,6 +31,7 @@ import { databaseRef, prepareStoreDir } from "../../disasm/store";
 import { DisasmWorker, type WorkerFiles } from "../../disasm/supervisor";
 import { lineReader } from "../../utils/line-reader";
 import type { DaemonModule, ModuleContext, ModuleTunnel, ModuleUnit } from "../module";
+import { isSameProcess } from "../children";
 import { unitLogDir } from "../paths";
 import type { UnitPolicy } from "../protocol";
 
@@ -40,6 +41,8 @@ const OPEN_FAILED_LINGER_MS = 10_000;
 const FLUSH_TIMEOUT_MS = 120_000;
 const DEFAULT_IDLE_CLOSE_MS = 900_000;
 const DEFAULT_MAX_OPEN = 4;
+/** Fura fork: locks held for live workers whose identity cannot be verified; a dropped handle would release on GC. */
+const unverifiedWorkerLocks = new Set<FileLockHandle>();
 
 /**
  * Set once the daemon is stopping or re-exec'ing: its snapshots are taken, so dropped tunnels
@@ -493,6 +496,17 @@ export const disasmModule: DaemonModule = {
 		}
 		const worker = DisasmWorker.adopt(DISASM_BACKENDS[backend], loc, snapshot.worker, lock);
 		if (!worker) {
+			const { pid, startedAt } = snapshot.worker;
+			if (isSameProcess(pid, startedAt ?? undefined)) {
+				// Fura fork: still running but its identity cannot be verified. It is neither adopted
+				// nor killed; this daemon keeps the database lock so no second worker opens it.
+				logger.warn(`${DISASM_BACKENDS[backend].label} worker identity cannot be verified; database stays locked`, {
+					id: loc.id,
+					pid,
+				});
+				unverifiedWorkerLocks.add(lock);
+				return undefined;
+			}
 			// The worker exited meanwhile (or its pid was reused): clean up what it left behind.
 			lock.release();
 			await DisasmWorker.discard(snapshot.worker, { kill: false });
