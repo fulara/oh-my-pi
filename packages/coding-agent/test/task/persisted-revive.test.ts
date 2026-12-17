@@ -162,6 +162,8 @@ function createRevivedSession(activeToolNames: string[][], extensionRunner?: unk
 		},
 		getLastAssistantMessage: () => lastAssistant,
 		extensionRunner,
+		// Fura fork: subagent lifecycle frames carry the revived session id.
+		sessionManager: { getSessionId: () => "revived-session" },
 	} as unknown as AgentSession;
 	return {
 		session,

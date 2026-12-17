@@ -126,7 +126,7 @@ describe("model mentions", () => {
 		});
 		await agentSession.prompt("ask ^b/y", { synthetic: true });
 		expect(agentSession.modelMentions).toEqual([]);
-		await agentSession.prompt("ask ^b/y");
+		await agentSession.prompt("ask ^b/y", { clientMessageId: "fura-model-mention" });
 		expect(agentSession.modelMentions).toEqual([{ agent: "m2", selector: "b/y", name: "Y" }]);
 		expect(agentSession.getSessionAgents().map(candidate => candidate.model)).toEqual([["a/x"], ["b/y"]]);
 		// The description surface only absorbs tags at a base-prompt rebuild, so
@@ -143,6 +143,13 @@ describe("model mentions", () => {
 		const turn = JSON.stringify(convertToLlm(agent.state.messages));
 		expect(turn).toContain('"ask ^b/y"');
 		expect(turn).toContain('"ask <MDL id=\\"2\\" agent=\\"m2\\" name=\\"Y\\"/>"');
+		// Fura fork: mention expansion keeps the client's message identity in memory and on disk.
+		const users = agent.state.messages.filter(message => message.role === "user");
+		expect(users.map(message => message.clientMessageId)).toEqual(["fura-model-mention", undefined]);
+		const persistedUsers = session
+			.getBranch()
+			.flatMap(entry => (entry.type === "message" && entry.message.role === "user" ? [entry.message] : []));
+		expect(persistedUsers).toEqual(users);
 	});
 
 	test.each([

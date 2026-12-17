@@ -5,9 +5,10 @@
  * messages just disappear"): a steer landing at the run's yield boundary must force
  * another turn, and one landing while the prompt unwinds must drain on settle.
  */
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, vi } from "bun:test";
 import { type } from "@oh-my-pi/omptype";
 import type { AgentMessage, AgentTool, AgentToolContext } from "@oh-my-pi/pi-agent-core";
+import type { ImageContent } from "@oh-my-pi/pi-ai";
 import type { MockHandler, MockModel } from "@oh-my-pi/pi-ai/providers/mock";
 import type { PromptTemplate } from "@oh-my-pi/pi-coding-agent/config/prompt-templates";
 import { InputController } from "@oh-my-pi/pi-coding-agent/modes/controllers/input-controller";
@@ -16,7 +17,7 @@ import { tryRunRpcSkillCommand } from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-m
 import { cfgMagicKeyword, cfgMagicKeywordsEnabled } from "@oh-my-pi/pi-coding-agent/modes/settings";
 import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
 import { type CustomMessage, USER_INTERRUPT_LABEL } from "@oh-my-pi/pi-coding-agent/session/messages";
-import type { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
+import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
 import { tagImageAttachmentSource } from "@oh-my-pi/pi-coding-agent/utils/image-source";
 import { withTimeout } from "@oh-my-pi/pi-utils";
 import manualContinuePrompt from "../src/prompts/system/manual-continue.md" with { type: "text" };
@@ -879,6 +880,98 @@ describe("AgentSession queued steer delivery", () => {
 				expect(userContents(session)).toEqual(texts("start", "change direction"));
 				expect(session.agent.hasQueuedMessages()).toBe(false);
 			});
+		}
+	});
+	// Fura fork: client message IDs correlate queued input through events and reload.
+	it("correlates consumed prompt, steer, and follow-up messages through events and persisted reload without matching text", async () => {
+		const sessionManager = SessionManager.create(harness.dir.path(), harness.dir.join("sessions"));
+		const { session, mock } = harness.create({
+			mock: { responses: [{ content: ["Initial answer"] }, { content: ["Queued work consumed"] }] },
+			sessionManager,
+		});
+		const ended: AgentMessage[] = [];
+		session.setSteeringMode("all");
+		session.setFollowUpMode("all");
+		session.subscribe(event => {
+			if (event.type === "message_end") ended.push(structuredClone(event.message));
+		});
+		const images: ImageContent[] = [
+			{
+				type: "image",
+				data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+M8AAAMBAQDJ/pLvAAAAAElFTkSuQmCC",
+				mimeType: "image/png",
+			},
+		];
+		const duplicateText = "  duplicate ultrathink\n";
+		const whitespaceText = " \n\t ";
+		const queuedIds = ["client-steer", "client-prompt-steer", "client-follow-up", "client-prompt-follow-up"];
+		let injected = false;
+		session.agent.setOnBeforeYield(async () => {
+			if (injected) return;
+			injected = true;
+			// Force equal submission timestamps: distinct client IDs, not text or
+			// wall-clock precision, must keep duplicate submissions distinct on disk.
+			const clock = vi.spyOn(Date, "now").mockReturnValue(1_700_000_000_000);
+			try {
+				await session.steer(duplicateText, undefined, { clientMessageId: queuedIds[0] });
+				await session.prompt(duplicateText, { streamingBehavior: "steer", clientMessageId: queuedIds[1] });
+				await session.followUp(whitespaceText, images, { clientMessageId: queuedIds[2] });
+				await session.prompt(whitespaceText, {
+					images,
+					streamingBehavior: "followUp",
+					clientMessageId: queuedIds[3],
+				});
+				await session.followUp("internal follow-up", undefined, {
+					synthetic: true,
+					clientMessageId: "client-hidden",
+				});
+			} finally {
+				clock.mockRestore();
+			}
+			expect(ended.filter(message => message.role === "user").map(message => message.clientMessageId)).toEqual([
+				"client-root",
+			]);
+		});
+
+		await session.prompt("ultrathink start", { clientMessageId: "client-root" });
+		await session.waitForIdle();
+		await session.dispose();
+		const expectedIds = ["client-root", ...queuedIds];
+		const users = ended.filter(message => message.role === "user");
+		expect(users.map(message => message.clientMessageId)).toEqual(expectedIds);
+		expect(users.slice(1, 3).map(message => message.content)).toEqual([
+			[{ type: "text", text: duplicateText }],
+			[{ type: "text", text: duplicateText }],
+		]);
+		for (const message of users.slice(3)) {
+			expect(message.content).toEqual([
+				{ type: "text", text: whitespaceText },
+				expect.objectContaining({ type: "image" }),
+			]);
+		}
+		const companions = ended.filter(
+			message => message.role === "custom" && message.customType === "ultrathink-notice",
+		);
+		expect(companions.some(message => message.role === "custom" && message.display === false)).toBe(true);
+		expect(ended.filter(message => message.role !== "user").some(message => "clientMessageId" in message)).toBe(
+			false,
+		);
+		for (const call of mock.calls) {
+			const providerContent = JSON.stringify(call.context.messages.map(message => message.content));
+			for (const id of expectedIds) expect(providerContent).not.toContain(id);
+		}
+
+		const sessionFile = sessionManager.getSessionFile();
+		if (!sessionFile) throw new Error("Expected persisted session file");
+		const reopened = await SessionManager.open(sessionFile);
+		try {
+			const persistedUsers = reopened
+				.getBranch()
+				.flatMap(entry => (entry.type === "message" && entry.message.role === "user" ? [entry.message] : []));
+			expect(persistedUsers.map(message => message.clientMessageId)).toEqual(expectedIds);
+			expect(persistedUsers.map(message => message.content)).toEqual(users.map(message => message.content));
+		} finally {
+			await reopened.close();
 		}
 	});
 });

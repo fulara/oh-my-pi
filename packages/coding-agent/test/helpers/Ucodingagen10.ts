@@ -80,7 +80,8 @@ export function childSessionDefaults(tools = ["read", "yield"]) {
 		...createSessionDefaults(),
 		state: { messages: [] },
 		agent: { state: { systemPrompt: ["test"] } },
-		sessionManager: { appendSessionInit: () => {} },
+		// Fura fork: subagent lifecycle frames carry the child session id.
+		sessionManager: { appendSessionInit: () => {}, getSessionId: () => "test-session" },
 		getActiveToolNames: () => tools,
 		getEnabledToolNames: () => tools,
 	};

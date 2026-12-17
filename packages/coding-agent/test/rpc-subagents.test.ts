@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import type { ImageContent } from "@oh-my-pi/pi-ai";
 import {
 	handleRpcSessionChange,
 	type RpcSessionChangeCommand,
@@ -23,6 +24,16 @@ import { removeSyncWithRetries } from "@oh-my-pi/pi-utils";
 import { startFakeRpcServer } from "./helpers/ucodingagen23";
 
 const SESSION_FILE = "/tmp/subagent.jsonl";
+// Fura fork: a branched prompt's images, including detail and provider file references, reach the RPC client.
+const BRANCH_IMAGES: ImageContent[] = [
+	{ type: "image", data: "cG5n", mimeType: "image/png", detail: "high" },
+	{
+		type: "image",
+		data: "anBlZw==",
+		mimeType: "image/jpeg",
+		providerFile: { provider: "anthropic", id: "file_123" },
+	},
+];
 const tempPaths: string[] = [];
 const registries: RpcSubagentRegistry[] = [];
 
@@ -122,8 +133,11 @@ describe("RPC subagent registry", () => {
 		},
 		{
 			command: { type: "branch", entryId: "entry-1" },
-			session: { branch: async () => ({ selectedText: "Branch text", selectedImages: [], cancelled: false }) },
-			data: { text: "Branch text", cancelled: false },
+			session: {
+				branch: async () => ({ selectedText: "Branch text", selectedImages: BRANCH_IMAGES, cancelled: false }),
+			},
+			// Fura fork: branch also returns the selected prompt's images, provider file references included.
+			data: { text: "Branch text", images: BRANCH_IMAGES, cancelled: false },
 		},
 		{
 			command: { type: "fork", entryId: "entry-1" },
@@ -143,7 +157,8 @@ describe("RPC subagent registry", () => {
 		{
 			command: { type: "branch", entryId: "entry-1" },
 			session: { branch: async () => ({ selectedText: "", selectedImages: [], cancelled: true }) },
-			data: { text: "", cancelled: true },
+			// Fura fork: branch also returns the selected prompt's images.
+			data: { text: "", images: [], cancelled: true },
 		},
 		{ command: { type: "fork" }, session: { fork: async () => false }, data: { cancelled: true } },
 	])("a $command.type with $data clears stale snapshots only when it succeeds", async ({ command, session, data }) => {
