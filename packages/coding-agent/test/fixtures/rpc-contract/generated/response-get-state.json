@@ -1,0 +1,132 @@
+{
+  "id": "rpc-state-1",
+  "type": "response",
+  "command": "get_state",
+  "success": true,
+  "data": {
+    "model": {
+      "id": "claude-sonnet-4-5",
+      "name": "Claude Sonnet 4.5",
+      "api": "anthropic-messages",
+      "provider": "anthropic",
+      "baseUrl": "https://api.anthropic.com",
+      "reasoning": true,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 3,
+        "output": 15,
+        "cacheRead": 0.3,
+        "cacheWrite": 3.75
+      },
+      "contextWindow": null,
+      "maxTokens": null,
+      "thinking": {
+        "mode": "effort",
+        "minLevel": "low",
+        "maxLevel": "high"
+      }
+    },
+    "thinkingLevel": "medium",
+    "isStreaming": false,
+    "isCompacting": false,
+    "steeringMode": "all",
+    "followUpMode": "one-at-a-time",
+    "interruptMode": "immediate",
+    "continueShortcuts": [
+      ".",
+      "c"
+    ],
+    "sessionFile": "/tmp/omp/session.jsonl",
+    "sessionId": "session-1",
+    "sessionName": "Fixture session",
+    "autoCompactionEnabled": true,
+    "messageCount": 4,
+    "queuedMessageCount": 0,
+    "queuedMessages": {
+      "steering": [],
+      "followUp": [],
+      "liveSteered": 0
+    },
+    "hasPendingAsyncWork": false,
+    "isSettled": true,
+    "fastModeEnabled": false,
+    "fastModeActive": false,
+    "planModeEnabled": false,
+    "extendedContextEnabled": false,
+    "computerActive": false,
+    "dictationAvailable": false,
+    "advisorEnabled": false,
+    "advisors": [],
+    "loop": null,
+    "slowModeSupported": false,
+    "slowModeEnabled": false,
+    "tokensPerSecond": null,
+    "todoPhases": [
+      {
+        "name": "Delivery",
+        "tasks": [
+          {
+            "content": "Wait for release approval",
+            "status": "pending"
+          }
+        ]
+      }
+    ],
+    "goal": {
+      "enabled": true,
+      "mode": "active",
+      "goal": {
+        "id": "goal-1",
+        "objective": "Ship goal-mode projection",
+        "status": "active",
+        "tokenBudget": 50000,
+        "tokensUsed": 1200,
+        "timeUsedSeconds": 90,
+        "createdAt": 1770000000000,
+        "updatedAt": 1770000009000
+      }
+    },
+    "sessionSkills": {
+      "sessionId": "session-1",
+      "journalSessionId": "journal-session-1",
+      "revision": "revision-2",
+      "selected": [
+        {
+          "id": "/tmp/skills/review/SKILL.md",
+          "name": "review",
+          "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ],
+      "activeRevision": "revision-2",
+      "active": [
+        {
+          "id": "/tmp/skills/review/SKILL.md",
+          "name": "review",
+          "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ],
+      "pending": false,
+      "applying": false
+    },
+    "systemPrompt": [
+      "You are a reliable coding agent."
+    ],
+    "dumpTools": [
+      {
+        "name": "read",
+        "description": "Read files",
+        "parameters": {
+          "type": "object"
+        }
+      }
+    ],
+    "contextUsage": {
+      "tokens": 1234,
+      "contextWindow": 200000,
+      "percent": 0.617
+    }
+  }
+}

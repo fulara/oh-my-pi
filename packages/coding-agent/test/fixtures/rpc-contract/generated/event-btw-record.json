@@ -1,0 +1,21 @@
+{
+  "type": "btw_record",
+  "record": {
+    "id": "btw-record-1",
+    "leafId": "entry-leaf-1",
+    "question": "Why is the agent changing this interface?",
+    "answer": "The old shape cannot represent the new state.",
+    "status": "complete",
+    "createdAt": 1767225600000,
+    "updatedAt": 1767225605000,
+    "followUps": [
+      {
+        "question": "Should the retry keep the lock?",
+        "answer": "",
+        "status": "running",
+        "createdAt": 1767225610000,
+        "updatedAt": 1767225610000
+      }
+    ]
+  }
+}

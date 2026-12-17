@@ -1,0 +1,357 @@
+[
+  {
+    "name": "available-commands-update",
+    "category": "event",
+    "file": "available-commands-update.json"
+  },
+  {
+    "name": "command-branch",
+    "category": "command",
+    "file": "command-branch.json"
+  },
+  {
+    "name": "command-btw",
+    "category": "command",
+    "file": "command-btw.json"
+  },
+  {
+    "name": "command-btw-cancel",
+    "category": "command",
+    "file": "command-btw-cancel.json"
+  },
+  {
+    "name": "command-fork",
+    "category": "command",
+    "file": "command-fork.json"
+  },
+  {
+    "name": "command-get-available-commands",
+    "category": "command",
+    "file": "command-get-available-commands.json"
+  },
+  {
+    "name": "command-get-branch-messages",
+    "category": "command",
+    "file": "command-get-branch-messages.json"
+  },
+  {
+    "name": "command-get-btw-history",
+    "category": "command",
+    "file": "command-get-btw-history.json"
+  },
+  {
+    "name": "command-get-messages-page",
+    "category": "command",
+    "file": "command-get-messages-page.json"
+  },
+  {
+    "name": "command-get-session-skills",
+    "category": "command",
+    "file": "command-get-session-skills.json"
+  },
+  {
+    "name": "command-get-state",
+    "category": "command",
+    "file": "command-get-state.json"
+  },
+  {
+    "name": "command-host-job-settle",
+    "category": "host-tool",
+    "file": "command-host-job-settle.json"
+  },
+  {
+    "name": "command-negotiate-protocol",
+    "category": "command",
+    "file": "command-negotiate-protocol.json"
+  },
+  {
+    "name": "command-output",
+    "category": "event",
+    "file": "command-output.json"
+  },
+  {
+    "name": "command-set-active-tools",
+    "category": "command",
+    "file": "command-set-active-tools.json"
+  },
+  {
+    "name": "command-set-host-uri-schemes",
+    "category": "command",
+    "file": "command-set-host-uri-schemes.json"
+  },
+  {
+    "name": "command-set-session-skills",
+    "category": "command",
+    "file": "command-set-session-skills.json"
+  },
+  {
+    "name": "config-update",
+    "category": "event",
+    "file": "config-update.json"
+  },
+  {
+    "name": "event-agent-end",
+    "category": "event",
+    "file": "event-agent-end.json"
+  },
+  {
+    "name": "event-agent-start",
+    "category": "event",
+    "file": "event-agent-start.json"
+  },
+  {
+    "name": "event-btw-delta",
+    "category": "event",
+    "file": "event-btw-delta.json"
+  },
+  {
+    "name": "event-btw-record",
+    "category": "event",
+    "file": "event-btw-record.json"
+  },
+  {
+    "name": "event-btw-record-inject",
+    "category": "event",
+    "file": "event-btw-record-inject.json"
+  },
+  {
+    "name": "event-goal-updated",
+    "category": "event",
+    "file": "event-goal-updated.json"
+  },
+  {
+    "name": "event-message-end-text",
+    "category": "event",
+    "file": "event-message-end-text.json"
+  },
+  {
+    "name": "event-message-end-thinking",
+    "category": "event",
+    "file": "event-message-end-thinking.json"
+  },
+  {
+    "name": "event-message-end-tool-call",
+    "category": "event",
+    "file": "event-message-end-tool-call.json"
+  },
+  {
+    "name": "event-message-end-tool-result",
+    "category": "event",
+    "file": "event-message-end-tool-result.json"
+  },
+  {
+    "name": "event-message-update-text",
+    "category": "event",
+    "file": "event-message-update-text.json"
+  },
+  {
+    "name": "event-session-skills-updated",
+    "category": "event",
+    "file": "event-session-skills-updated.json"
+  },
+  {
+    "name": "event-tool-execution-end",
+    "category": "event",
+    "file": "event-tool-execution-end.json"
+  },
+  {
+    "name": "event-tool-execution-start",
+    "category": "event",
+    "file": "event-tool-execution-start.json"
+  },
+  {
+    "name": "event-tool-execution-update",
+    "category": "event",
+    "file": "event-tool-execution-update.json"
+  },
+  {
+    "name": "extension-ui-request-confirm",
+    "category": "extension",
+    "file": "extension-ui-request-confirm.json"
+  },
+  {
+    "name": "extension-ui-request-select",
+    "category": "extension",
+    "file": "extension-ui-request-select.json"
+  },
+  {
+    "name": "host-job-cancel",
+    "category": "host-tool",
+    "file": "host-job-cancel.json"
+  },
+  {
+    "name": "host-tool-call",
+    "category": "host-tool",
+    "file": "host-tool-call.json"
+  },
+  {
+    "name": "host-tool-cancel",
+    "category": "host-tool",
+    "file": "host-tool-cancel.json"
+  },
+  {
+    "name": "host-tool-result",
+    "category": "host-tool",
+    "file": "host-tool-result.json"
+  },
+  {
+    "name": "host-tool-result-background",
+    "category": "host-tool",
+    "file": "host-tool-result-background.json"
+  },
+  {
+    "name": "host-tool-update",
+    "category": "host-tool",
+    "file": "host-tool-update.json"
+  },
+  {
+    "name": "host-uri-cancel",
+    "category": "host-uri",
+    "file": "host-uri-cancel.json"
+  },
+  {
+    "name": "host-uri-request-read",
+    "category": "host-uri",
+    "file": "host-uri-request-read.json"
+  },
+  {
+    "name": "host-uri-request-write",
+    "category": "host-uri",
+    "file": "host-uri-request-write.json"
+  },
+  {
+    "name": "host-uri-result-error",
+    "category": "host-uri",
+    "file": "host-uri-result-error.json"
+  },
+  {
+    "name": "host-uri-result-success",
+    "category": "host-uri",
+    "file": "host-uri-result-success.json"
+  },
+  {
+    "name": "prompt-result",
+    "category": "event",
+    "file": "prompt-result.json"
+  },
+  {
+    "name": "ready",
+    "category": "lifecycle",
+    "file": "ready.json"
+  },
+  {
+    "name": "response-branch",
+    "category": "response",
+    "file": "response-branch.json"
+  },
+  {
+    "name": "response-btw",
+    "category": "response",
+    "file": "response-btw.json"
+  },
+  {
+    "name": "response-btw-cancel",
+    "category": "response",
+    "file": "response-btw-cancel.json"
+  },
+  {
+    "name": "response-error",
+    "category": "response",
+    "file": "response-error.json"
+  },
+  {
+    "name": "response-fork",
+    "category": "response",
+    "file": "response-fork.json"
+  },
+  {
+    "name": "response-get-available-commands",
+    "category": "response",
+    "file": "response-get-available-commands.json"
+  },
+  {
+    "name": "response-get-available-models",
+    "category": "response",
+    "file": "response-get-available-models.json"
+  },
+  {
+    "name": "response-get-branch-messages",
+    "category": "response",
+    "file": "response-get-branch-messages.json"
+  },
+  {
+    "name": "response-get-btw-history",
+    "category": "response",
+    "file": "response-get-btw-history.json"
+  },
+  {
+    "name": "response-get-messages",
+    "category": "response",
+    "file": "response-get-messages.json"
+  },
+  {
+    "name": "response-get-messages-page",
+    "category": "response",
+    "file": "response-get-messages-page.json"
+  },
+  {
+    "name": "response-get-messages-page-session-busy",
+    "category": "response",
+    "file": "response-get-messages-page-session-busy.json"
+  },
+  {
+    "name": "response-get-messages-page-stale-cursor",
+    "category": "response",
+    "file": "response-get-messages-page-stale-cursor.json"
+  },
+  {
+    "name": "response-get-session-skills",
+    "category": "response",
+    "file": "response-get-session-skills.json"
+  },
+  {
+    "name": "response-get-session-stats",
+    "category": "response",
+    "file": "response-get-session-stats.json"
+  },
+  {
+    "name": "response-get-state",
+    "category": "response",
+    "file": "response-get-state.json"
+  },
+  {
+    "name": "response-host-job-settle",
+    "category": "host-tool",
+    "file": "response-host-job-settle.json"
+  },
+  {
+    "name": "response-negotiate-protocol",
+    "category": "response",
+    "file": "response-negotiate-protocol.json"
+  },
+  {
+    "name": "response-session-skills-error",
+    "category": "response",
+    "file": "response-session-skills-error.json"
+  },
+  {
+    "name": "response-set-active-tools",
+    "category": "response",
+    "file": "response-set-active-tools.json"
+  },
+  {
+    "name": "response-set-session-skills",
+    "category": "response",
+    "file": "response-set-session-skills.json"
+  },
+  {
+    "name": "rpc-chunk",
+    "category": "lifecycle",
+    "file": "rpc-chunk.json"
+  },
+  {
+    "name": "session-info-update",
+    "category": "event",
+    "file": "session-info-update.json"
+  }
+]
