@@ -1,4 +1,5 @@
 import type { Model } from "@oh-my-pi/pi-ai";
+import { canCacheTurnEndSideTurn } from "@oh-my-pi/pi-catalog/compat/side-turn-cache";
 import { logger, prompt } from "@oh-my-pi/pi-utils";
 import { getHistoryDbPath } from "@oh-my-pi/pi-utils/dirs";
 import { cfgRecap } from "../modes/settings";
@@ -174,6 +175,9 @@ export class SessionRecapController {
 			this.#host &&
 			cfgRecap.get(session.settings).enabled &&
 			!session.isDisposed &&
+			// Like upstream's idle recaps: never buy a turn that misses the conversation's prompt cache.
+			session.model &&
+			canCacheTurnEndSideTurn(session.model) &&
 			!session.isSessionTransitioning &&
 			!session.isStreaming &&
 			!session.hasAdmittedSubmission &&
