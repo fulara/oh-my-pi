@@ -4,6 +4,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { Agent } from "@oh-my-pi/pi-agent-core";
 import { AssistantMessageEventStream } from "@oh-my-pi/pi-ai/utils/event-stream";
+import { setRuntimeProviderRule } from "@oh-my-pi/pi-catalog/compat/cascade";
 import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
 import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
 import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
@@ -129,6 +130,19 @@ describe("shared idle recap lifecycle", () => {
 		requests[index].stream.push({ type: "done", reason: "stop", message });
 		await flushMicrotasks();
 	}
+
+	it("buys no recap from a model whose side turns miss the conversation's prompt cache", async () => {
+		setRuntimeProviderRule("anthropic", { "side-turn-cache": "never" });
+		try {
+			enableRpcSessionRecaps(session);
+			await session.prompt("Finish the work");
+			vi.advanceTimersByTime(60_000);
+			await flushMicrotasks();
+			expect(requests).toHaveLength(0);
+		} finally {
+			setRuntimeProviderRule("anthropic", undefined);
+		}
+	});
 
 	it("keeps one recap request with a dedicated recap owner while idle compaction still runs", async () => {
 		cfgCompactionIdleEnabled.override(session.settings, true);
