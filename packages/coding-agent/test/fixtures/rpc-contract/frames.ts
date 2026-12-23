@@ -449,6 +449,7 @@ export const rpcContractFixtures = [
 			question: "Should the retry keep the lock?",
 			recordId: btwRecordId,
 			inject: true,
+			working: true,
 		} satisfies Extract<RpcCommand, { type: "btw" }>,
 	},
 	{
