@@ -6672,6 +6672,9 @@ pub struct BtwParams {
 	/// Ask for a steering prompt for the main session in an `<inject>` block (the TUI's `btw.inject`); applies to this turn. Defaults to the `btw.inject` setting.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub inject: Option<bool>,
+	/// The question is a message sent while the main session works (the TUI's `steeringTarget: aside`): answered as that agent, with any `<inject>` block written first so the host can steer main as soon as it closes. Implies `inject`; applies to this turn.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub working: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -8730,6 +8733,9 @@ pub struct BtwCommand {
 	/// Ask for a steering prompt for the main session in an `<inject>` block (the TUI's `btw.inject`); applies to this turn. Defaults to the `btw.inject` setting.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub inject: Option<bool>,
+	/// The question is a message sent while the main session works (the TUI's `steeringTarget: aside`): answered as that agent, with any `<inject>` block written first so the host can steer main as soon as it closes. Implies `inject`; applies to this turn.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub working: Option<bool>,
 }
 
 impl Command for BtwCommand {

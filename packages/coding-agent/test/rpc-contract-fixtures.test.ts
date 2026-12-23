@@ -232,6 +232,7 @@ describe("RPC contract fixtures", () => {
 			question: "Should the retry keep the lock?",
 			recordId: "btw-record-1",
 			inject: true,
+			working: true,
 		});
 		expect(frameFor("command-btw-cancel")).toEqual({
 			id: "cmd-btw-cancel-1",

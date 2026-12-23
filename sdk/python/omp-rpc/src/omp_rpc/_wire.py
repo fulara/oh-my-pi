@@ -4717,7 +4717,7 @@ class WireClient:
         params["instructions"] = instructions
         return required(expect_object(self._command("revise_prompt", params, timeout=65), "revise_prompt"), "text", decode_str, "revise_prompt")
 
-    def btw(self, question: str, *, record_id: str | None = None, inject: bool | None = None) -> BtwHistoryRecord:
+    def btw(self, question: str, *, record_id: str | None = None, inject: bool | None = None, working: bool | None = None) -> BtwHistoryRecord:
         """Ask a side question, or a follow-up in topic `recordId`; returns the record once it is running."""
         params: dict[str, object] = {}
         params["question"] = question
@@ -4725,6 +4725,8 @@ class WireClient:
             params["recordId"] = record_id
         if inject is not None:
             params["inject"] = inject
+        if working is not None:
+            params["working"] = working
         return required(expect_object(self._command("btw", params), "btw"), "record", parse_btw_history_record, "btw")
 
     def btw_cancel(self, record_id: str | None = None) -> bool:

@@ -23,6 +23,10 @@ the patch is dropped or upstream supersedes it.
     history and journal their usage (`predict_message`: up to four next-message alternatives;
     `revise_prompt`: a draft rewritten per instructions in the user's voice, usage purpose
     `prompt-revision`); both fail with `session_busy` while the session streams or compacts.
+  - `btw.working`: answers as the working agent with the `<inject>` block first, like the TUI's
+    `steeringTarget: aside`; implies `inject`.
+- The fork's idle recaps skip models whose side turns never share the conversation's prompt cache
+  (`side-turn-cache: never`), like upstream's `IdleMaintenance`.
 - The `grep` tool description states that no matches is a successful result.
 - Processes are signalled only through an identity pinned at spawn or adoption, never by reopening
   a PID or falling back to a process group nothing pinned anchors; a missing identity is reported

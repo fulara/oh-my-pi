@@ -3582,6 +3582,7 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 					command.question,
 					command.recordId,
 					typeof command.inject === "boolean" ? command.inject : cfgBtwInject.get(session.settings),
+					command.working === true,
 				);
 				return success(id, "btw", { record });
 			}

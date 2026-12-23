@@ -3,5 +3,6 @@
   "type": "btw",
   "question": "Should the retry keep the lock?",
   "recordId": "btw-record-1",
-  "inject": true
+  "inject": true,
+  "working": true
 }

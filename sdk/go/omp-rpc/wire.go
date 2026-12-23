@@ -10188,6 +10188,8 @@ type BtwCommand struct {
 	RecordID *string `json:"recordId,omitempty"`
 	// Ask for a steering prompt for the main session in an `<inject>` block (the TUI's `btw.inject`); applies to this turn. Defaults to the `btw.inject` setting.
 	Inject *bool `json:"inject,omitempty"`
+	// The question is a message sent while the main session works (the TUI's `steeringTarget: aside`): answered as that agent, with any `<inject>` block written first so the host can steer main as soon as it closes. Implies `inject`; applies to this turn.
+	Working *bool `json:"working,omitempty"`
 }
 
 // Btw sends "btw": Ask a side question, or a follow-up in topic `recordId`; returns the record once it is running.

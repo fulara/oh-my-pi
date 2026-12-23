@@ -1239,13 +1239,15 @@ export class RpcClient {
 	 * Ask a side question (`/btw`), or a follow-up in topic `recordId`. Resolves with the
 	 * running record; the answer streams via {@link onBtwDelta} and {@link onBtwRecord}.
 	 * With `inject`, the turn drafts a steering prompt for the main session in an `<inject>` block.
+	 * With `working`, it answers a message sent while main works and writes that block first.
 	 */
-	async btw(question: string, recordId?: string, inject?: boolean): Promise<RpcBtwHistoryRecord> {
+	async btw(question: string, recordId?: string, inject?: boolean, working?: boolean): Promise<RpcBtwHistoryRecord> {
 		const response = await this.#send({
 			type: "btw",
 			question,
 			...(recordId === undefined ? {} : { recordId }),
 			...(inject === undefined ? {} : { inject }),
+			...(working === undefined ? {} : { working }),
 		});
 		return this.#getData<{ record: RpcBtwHistoryRecord }>(response).record;
 	}

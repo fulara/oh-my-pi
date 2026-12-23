@@ -139,6 +139,23 @@ describe("RPC /btw", () => {
 		expect(injects).toEqual([undefined, "Fix the build first.", undefined, undefined]);
 	}, 30_000);
 
+	// Fura fork: `working`
+	test("a working turn answers block first and reports the block without inject", async () => {
+		const { rpc, injects, settled } = await start({ BTW_INJECT_SETTING: "0" });
+		const asked = await rpc.btw("tell it to fix the build", undefined, false, true);
+		expect(await settled(asked.id)).toMatchObject({
+			status: "complete",
+			answer: "<inject>Fix the build first.</inject>\nGot it.",
+		});
+		expect(injects).toEqual([undefined, "Fix the build first."]);
+
+		// Per turn: a plain follow-up in the topic is an ordinary side question again.
+		await rpc.btw("and then tell it?", asked.id);
+		expect((await settled(asked.id)).followUps).toMatchObject([
+			{ status: "complete", answer: "Answer with 2 context messages." },
+		]);
+	}, 30_000);
+
 	test("one side question runs at a time and can be cancelled", async () => {
 		const { rpc, deltas, slow: startSlow, settled } = await start();
 		const slow = await startSlow();

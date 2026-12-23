@@ -225,7 +225,8 @@ export type RpcCommand =
 	| { id?: string; type: "revise_prompt"; draft: string; instructions: string }
 
 	// Side questions (/btw); answers stream as `btw_delta` / `btw_record` frames
-	| { id?: string; type: "btw"; question: string; recordId?: string; inject?: boolean }
+	// Fura fork: `working`
+	| { id?: string; type: "btw"; question: string; recordId?: string; inject?: boolean; working?: boolean }
 	| { id?: string; type: "btw_cancel"; recordId?: string }
 	| { id?: string; type: "get_btw_history" };
 
@@ -896,7 +897,7 @@ export interface RpcLoopUpdatedFrame {
 export interface RpcBtwRecordFrame {
 	type: "btw_record";
 	record: RpcBtwHistoryRecord;
-	/** Steering prompt from the `<inject>` block of a completed turn asked with `inject: true`. */
+	/** Steering prompt from the `<inject>` block of a completed turn asked with `inject` or `working`. */
 	inject?: string;
 }
 

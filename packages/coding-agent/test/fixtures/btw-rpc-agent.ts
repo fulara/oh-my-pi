@@ -89,6 +89,12 @@ session.runEphemeralTurn = async args => {
 		);
 		return promise;
 	}
+	// Fura fork: a `working` turn is told to write its block first.
+	if (args.promptText.includes("while you work on the task") && question.includes("tell it")) {
+		const text = "<inject>Fix the build first.</inject>\nGot it.";
+		args.onTextDelta?.(text);
+		return reply(text);
+	}
 	if (args.promptText.includes("</inject>") && question.includes("tell it")) {
 		const text = "Draft below.\n<inject>\tFix the build first.  </inject>";
 		args.onTextDelta?.(text);
