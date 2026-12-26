@@ -53,6 +53,9 @@ the patch is dropped or upstream supersedes it.
 - When RPC stdout delivery fails (spool limit or spool I/O error, a stalled reader at shutdown, or a
   closed or broken stdout), the reason is also written to stderr as
   `RPC output delivery failed: …` before the process exits with code 1.
+- RPC `tool_execution_update` frames of `bash` omit the live shell trace (`details.trace`), and while
+  the reader lags only the latest progress frame per tool call and async state is kept, so a script
+  that loops no longer overruns the output spool and ends the session.
 - Background jobs record the owner's logical session (`ownerSessionId`; the originating tool call is
   upstream's `toolCallId`); a hand-off to the parent (`transferJobs`) moves the job to the parent's session. Session-skill
   guidance changes are a sanctioned prefix move (`notePrefixRewrite`). Idle recaps wait out a

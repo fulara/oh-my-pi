@@ -177,6 +177,62 @@ it("merges streamed increments per block while the reader lags, keeping every ot
 	]);
 });
 
+it("keeps a looping bash call within the spool limit while the reader lags", async () => {
+	const chunks: Buffer[] = [];
+	const release: (() => void)[] = [];
+	const sink = new Writable({
+		highWaterMark: 1,
+		write(chunk, _encoding, callback) {
+			chunks.push(Buffer.from(chunk));
+			if (release.length === 0) release.push(callback);
+			else callback();
+		},
+	});
+	const failures: string[] = [];
+	const writer = new RpcOutputWriter(sink, error => failures.push(error.message), { maxSpoolBytes: 4096 });
+	const encoder = new RpcFrameEncoder();
+	const encode = (frame: object) => encoder.encodeFrames(frame);
+	const output = (frame: object) => {
+		const delta = streamDeltaOf(frame, encode);
+		if (delta) writer.writeDelta(delta);
+		else writer.write(encode(frame));
+	};
+	const update = (toolCallId: string, text: string, state: string, extra: object = {}) => ({
+		type: "tool_execution_update",
+		toolCallId,
+		toolName: "bash",
+		args: { command: "loop" },
+		partialResult: { content: [{ type: "text", text }], details: { async: { state }, ...extra } },
+	});
+
+	output({ type: "ready" });
+	const trace = { history: "x".repeat(8192) };
+	for (let i = 0; i < 500; i++) {
+		output(update("a", `a${i}`, "running", { trace }));
+		output(update("b", `b${i}`, "running", { trace }));
+	}
+	output(update("a", "a done", "completed", { trace }));
+	output(update("a", "a late", "running", { trace }));
+	const end = { type: "tool_execution_end", toolCallId: "a", toolName: "bash", result: { content: [] } };
+	output(end);
+	release[0]?.();
+	await writer.close();
+
+	const frames = Buffer.concat(chunks)
+		.toString()
+		.trimEnd()
+		.split("\n")
+		.map(line => JSON.parse(line));
+	expect(failures).toEqual([]);
+	expect(frames.filter(frame => frame.toolCallId === "a")).toEqual([
+		update("a", "a499", "running"),
+		update("a", "a done", "completed"),
+		update("a", "a late", "running"),
+		end,
+	]);
+	expect(frames.filter(frame => frame.toolCallId === "b")).toEqual([update("b", "b499", "running")]);
+});
+
 it.each([
 	["reader disconnect", "reader disconnected"],
 	["spool exhaustion", "disk full"],

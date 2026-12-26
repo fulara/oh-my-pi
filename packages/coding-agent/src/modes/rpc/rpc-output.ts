@@ -22,6 +22,7 @@ export interface RpcOutputWriterOptions {
 /**
  * One streamed increment of a content block. Increments of the same block concatenate, so while the reader lags
  * consecutive ones collapse into a single frame instead of queueing a full message snapshot per token.
+ * Tool progress uses it with an empty `delta`: each frame is a full snapshot, so only the latest one is kept.
  */
 export interface RpcStreamDelta {
 	/** The message stream the increment belongs to; increments of different streams never merge. */
@@ -49,12 +50,40 @@ function deltaEventOf(value: unknown): { type: string; contentIndex: number; del
 }
 
 /**
- * The streamed increment a session `message_update` or forwarded subagent `message_update` carries, or `undefined`
- * for any other frame. The returned `encode` rebuilds the same frame with a merged `delta`; every other field,
- * snapshots included, is this frame's.
+ * Fura fork: a running tool's progress snapshot. The live shell trace of a bash call is left out: it repeats the
+ * whole run in every frame and grows by megabytes in a script that loops, which overran the output spool.
+ */
+function toolProgressOf(
+	frame: Record<string, unknown>,
+	encode: (frame: object) => Iterable<string>,
+): RpcStreamDelta | undefined {
+	if (typeof frame.toolCallId !== "string") return undefined;
+	const { partialResult } = frame;
+	const details = isRecord(partialResult) && isRecord(partialResult.details) ? partialResult.details : undefined;
+	const state = isRecord(details?.async) ? details.async.state : undefined;
+	let sent: object = frame;
+	if (frame.toolName === "bash" && isRecord(partialResult) && details?.trace !== undefined) {
+		const { trace: _trace, ...rest } = details;
+		sent = { ...frame, partialResult: { ...partialResult, details: rest } };
+	}
+	return {
+		key: `tool:${frame.toolCallId}`,
+		// A background job's settled frame must reach the host even when late progress follows it.
+		type: `tool_execution_update:${String(state)}`,
+		contentIndex: 0,
+		delta: "",
+		encode: () => encode(sent),
+	};
+}
+
+/**
+ * The streamed increment a session `message_update` or forwarded subagent `message_update` carries, or a session
+ * `tool_execution_update` snapshot; `undefined` for any other frame. The returned `encode` rebuilds the same frame
+ * with a merged `delta`; every other field, snapshots included, is this frame's.
  */
 export function streamDeltaOf(frame: object, encode: (frame: object) => Iterable<string>): RpcStreamDelta | undefined {
 	if (!isRecord(frame)) return undefined;
+	if (frame.type === "tool_execution_update") return toolProgressOf(frame, encode);
 	if (frame.type === "message_update" && typeof frame.messageId === "string") {
 		const event = frame.assistantMessageEvent;
 		const increment = deltaEventOf(event);
