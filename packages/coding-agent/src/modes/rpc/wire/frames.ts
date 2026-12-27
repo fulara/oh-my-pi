@@ -143,7 +143,7 @@ export const frameDefs = {
 			record: "BtwHistoryRecord",
 			"inject?": doc(
 				"string",
-				"Steering prompt from the `<inject>` block of a completed turn asked with `inject: true`, as the TUI sends it.",
+				"Steering prompt from the `<inject>` block of a completed turn asked with `inject` or `working`, as the TUI sends it.",
 			),
 		},
 		"Full side-question record on every lifecycle change (started, complete, cancelled, error); the last one per id wins.",

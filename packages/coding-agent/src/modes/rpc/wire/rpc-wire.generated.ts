@@ -744,6 +744,17 @@ export interface SessionState {
 	/** Loop mode; null when off. `/loop` switches it. */
 	loop?: LoopState | null;
 	sessionSkills?: SessionSkillsState;
+	/** The model a usage fallback stands in for; absent while the session runs the model it was given. */
+	preferredModel?: PreferredModel;
+}
+
+export interface PreferredModel {
+	/** `provider/id` of the model the session left. */
+	selector: string;
+	/** Whether the session returns to it by itself once its usage recovers. */
+	returns: boolean;
+	/** Earliest reported reset of its usage (epoch ms). */
+	resetsAt?: number;
 }
 
 export interface PublishedShellJob {
@@ -1607,7 +1618,7 @@ export interface BtwDeltaEvent {
 export interface BtwRecordEvent {
 	type: "btw_record";
 	record: BtwHistoryRecord;
-	/** Steering prompt from the `<inject>` block of a completed turn asked with `inject: true`, as the TUI sends it. */
+	/** Steering prompt from the `<inject>` block of a completed turn asked with `inject` or `working`, as the TUI sends it. */
 	inject?: string;
 }
 

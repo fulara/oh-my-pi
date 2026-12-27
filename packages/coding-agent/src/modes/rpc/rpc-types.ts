@@ -29,6 +29,7 @@ import type { CompactionBoundaries } from "../../session/context-usage";
 import type { GoalModeState } from "../../goals/state";
 import type { FileEntry, SessionEntry, SessionTreeNode } from "../../session/session-entries";
 import type { UsageLimitState } from "../../session/usage-limit";
+import type { PreferredModel } from "../../session/retry-fallback-chains";
 import type { SessionSkillsCatalogResult, SessionSkillsState } from "../../session/session-skills";
 import type { RpcSessionRecapSnapshot } from "../../session/session-recap";
 import type { AvailableSlashCommandSource } from "../../slash-commands/available-commands";
@@ -302,6 +303,8 @@ export interface RpcSessionState {
 	queuedMessages: { steering: string[]; followUp: string[]; liveSteered: number };
 	todoPhases: TodoPhase[];
 	sessionSkills?: SessionSkillsState;
+	/** The model a usage fallback stands in for. */
+	preferredModel?: PreferredModel;
 	/** For session dump / export (plain-text parity with /dump). */
 	systemPrompt?: string[];
 	dumpTools?: Array<{ name: string; description: string; parameters: unknown; examples?: readonly ToolExample[] }>;

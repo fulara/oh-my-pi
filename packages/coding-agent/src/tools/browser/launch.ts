@@ -1324,7 +1324,7 @@ export async function createOwnedProfile(prefix: string, running: () => Browser 
 			// already exited is left alone: the OS may have given its pid to another process.
 			const child = running()?.process();
 			if (child?.pid !== undefined && child.exitCode === null && child.signalCode === null) {
-				// Null: it is already dead and only its exit event is outstanding.
+				// Null: no live process to signal, normally because only the exit event is outstanding.
 				const browser = Process.fromPid(child.pid);
 				// Fura fork: a browser that is not provably ours, or that refused the kill, keeps its profile.
 				if (

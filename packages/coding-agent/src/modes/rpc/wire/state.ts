@@ -319,6 +319,15 @@ export const stateDefs = {
 		goal: absentAs(doc("GoalModeState | null", "Current goal mode; null when the session has no goal."), null),
 		loop: absentAs(doc("LoopState | null", "Loop mode; null when off. `/loop` switches it."), null),
 		"sessionSkills?": "SessionSkillsState",
+		"preferredModel?": doc(
+			"PreferredModel",
+			"The model a usage fallback stands in for; absent while the session runs the model it was given.",
+		),
+	},
+	PreferredModel: {
+		selector: doc("string", "`provider/id` of the model the session left."),
+		returns: doc("boolean", "Whether the session returns to it by itself once its usage recovers."),
+		"resetsAt?": doc("number", "Earliest reported reset of its usage (epoch ms)."),
 	},
 
 	PublishedShellJob: {

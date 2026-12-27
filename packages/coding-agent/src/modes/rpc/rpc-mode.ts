@@ -2953,6 +2953,7 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 						: [],
 					messageCount: session.messages.length,
 					sessionSkills: session.getSessionSkillsState(),
+					preferredModel: session.preferredModel,
 					systemPrompt: session.systemPrompt,
 					dumpTools: session.agent.state.tools.map(tool => ({
 						name: tool.name,

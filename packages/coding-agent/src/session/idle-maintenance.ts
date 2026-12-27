@@ -348,7 +348,7 @@ export class IdleMaintenance {
  * recaps. An empty `messages` array is not generated, and this does not
  * fall back to an older session tail.
  */
-function priorMessageWasGenerated(messages: readonly AgentMessage[]): boolean {
+export function priorMessageWasGenerated(messages: readonly AgentMessage[]): boolean {
 	const last = messages.at(-1);
 	if (last?.role !== "assistant") return false;
 	return last.content.some(block => {

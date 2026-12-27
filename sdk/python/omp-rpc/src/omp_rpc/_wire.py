@@ -933,6 +933,18 @@ class SessionState:
     loop: LoopState | None = None
     """Loop mode; null when off. `/loop` switches it."""
     session_skills: SessionSkillsState | None = None
+    preferred_model: PreferredModel | None = None
+    """The model a usage fallback stands in for; absent while the session runs the model it was given."""
+
+
+@dataclass(slots=True, frozen=True, kw_only=True)
+class PreferredModel:
+    selector: str
+    """`provider/id` of the model the session left."""
+    returns: bool
+    """Whether the session returns to it by itself once its usage recovers."""
+    resets_at: float | None = None
+    """Earliest reported reset of its usage (epoch ms)."""
 
 
 @dataclass(slots=True, frozen=True, kw_only=True)
@@ -1870,7 +1882,7 @@ class BtwRecordEvent:
     type: Literal["btw_record"] = "btw_record"
     record: BtwHistoryRecord
     inject: str | None = None
-    """Steering prompt from the `<inject>` block of a completed turn asked with `inject: true`, as the TUI sends it."""
+    """Steering prompt from the `<inject>` block of a completed turn asked with `inject` or `working`, as the TUI sends it."""
 
 
 @dataclass(slots=True, frozen=True, kw_only=True)
@@ -2769,6 +2781,16 @@ def parse_session_state(value: object, path: str = "SessionState") -> SessionSta
         goal=defaulted(payload, "goal", nullable(parse_goal_mode_state), path, None),
         loop=defaulted(payload, "loop", nullable(parse_loop_state), path, None),
         session_skills=optional(payload, "sessionSkills", parse_session_skills_state, path),
+        preferred_model=optional(payload, "preferredModel", parse_preferred_model, path),
+    )
+
+
+def parse_preferred_model(value: object, path: str = "PreferredModel") -> PreferredModel:
+    payload = expect_object(value, path)
+    return PreferredModel(
+        selector=required(payload, "selector", decode_str, path),
+        returns=required(payload, "returns", decode_bool, path),
+        resets_at=optional(payload, "resetsAt", decode_float, path),
     )
 
 
@@ -5250,6 +5272,7 @@ __all__ = [
     "OpenSessionResult",
     "OpenUrlUiRequest",
     "ParentIrc",
+    "PreferredModel",
     "PromoteQueuedMessageResult",
     "PromptAck",
     "PromptError",
@@ -5476,6 +5499,7 @@ __all__ = [
     "parse_open_session_result",
     "parse_open_url_ui_request",
     "parse_parent_irc",
+    "parse_preferred_model",
     "parse_promote_queued_message_result",
     "parse_prompt_ack",
     "parse_prompt_error",

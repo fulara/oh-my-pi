@@ -111,6 +111,21 @@
       "pending": false,
       "applying": false
     },
+    "preferredModel": {
+      "selector": "openai/gpt-5.5",
+      "returns": true,
+      "resetsAt": 1770003600000
+    },
+    "modelPresets": {
+      "names": [
+        "fast"
+      ],
+      "active": null
+    },
+    "compactionBoundaries": {
+      "thresholdPercent": 85,
+      "speculationPercent": null
+    },
     "systemPrompt": [
       "You are a reliable coding agent."
     ],

@@ -3378,6 +3378,8 @@ type SessionState struct {
 	// Loop mode; null when off. `/loop` switches it.
 	Loop          *LoopState          `json:"loop"`
 	SessionSkills *SessionSkillsState `json:"sessionSkills,omitempty"`
+	// The model a usage fallback stands in for; absent while the session runs the model it was given.
+	PreferredModel *PreferredModel `json:"preferredModel,omitempty"`
 }
 
 func (v *SessionState) UnmarshalJSON(data []byte) error {
@@ -3431,6 +3433,33 @@ func (v *SessionState) decodeFrom(raw map[string]json.RawMessage) error {
 	d.defaulted("goal", &out.Goal, `null`)
 	d.defaulted("loop", &out.Loop, `null`)
 	d.optional("sessionSkills", &out.SessionSkills)
+	d.optional("preferredModel", &out.PreferredModel)
+	if d.err != nil {
+		return d.err
+	}
+	*v = out
+	return nil
+}
+
+type PreferredModel struct {
+	// `provider/id` of the model the session left.
+	Selector string `json:"selector"`
+	// Whether the session returns to it by itself once its usage recovers.
+	Returns bool `json:"returns"`
+	// Earliest reported reset of its usage (epoch ms).
+	ResetsAt *float64 `json:"resetsAt,omitempty"`
+}
+
+func (v *PreferredModel) UnmarshalJSON(data []byte) error {
+	return decodeWith(data, "PreferredModel", v.decodeFrom)
+}
+
+func (v *PreferredModel) decodeFrom(raw map[string]json.RawMessage) error {
+	var out PreferredModel
+	d := fieldDecoder{raw: raw, owner: "PreferredModel"}
+	d.required("selector", &out.Selector)
+	d.required("returns", &out.Returns)
+	d.optional("resetsAt", &out.ResetsAt)
 	if d.err != nil {
 		return d.err
 	}
@@ -6772,7 +6801,7 @@ func (v BtwDeltaEvent) MarshalJSON() ([]byte, error) {
 // Full side-question record on every lifecycle change (started, complete, cancelled, error); the last one per id wins.
 type BtwRecordEvent struct {
 	Record BtwHistoryRecord `json:"record"`
-	// Steering prompt from the `<inject>` block of a completed turn asked with `inject: true`, as the TUI sends it.
+	// Steering prompt from the `<inject>` block of a completed turn asked with `inject` or `working`, as the TUI sends it.
 	Inject *string `json:"inject,omitempty"`
 }
 

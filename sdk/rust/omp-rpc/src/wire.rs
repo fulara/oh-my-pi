@@ -3734,6 +3734,20 @@ pub struct SessionState {
 	pub r#loop: Option<LoopState>,
 	#[serde(rename = "sessionSkills", default, skip_serializing_if = "Option::is_none")]
 	pub session_skills: Option<SessionSkillsState>,
+	/// The model a usage fallback stands in for; absent while the session runs the model it was given.
+	#[serde(rename = "preferredModel", default, skip_serializing_if = "Option::is_none")]
+	pub preferred_model: Option<PreferredModel>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PreferredModel {
+	/// `provider/id` of the model the session left.
+	pub selector: String,
+	/// Whether the session returns to it by itself once its usage recovers.
+	pub returns: bool,
+	/// Earliest reported reset of its usage (epoch ms).
+	#[serde(rename = "resetsAt", default, skip_serializing_if = "Option::is_none")]
+	pub resets_at: Option<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -5272,7 +5286,7 @@ pub struct BtwDeltaEvent {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BtwRecordEvent {
 	pub record: BtwHistoryRecord,
-	/// Steering prompt from the `<inject>` block of a completed turn asked with `inject: true`, as the TUI sends it.
+	/// Steering prompt from the `<inject>` block of a completed turn asked with `inject` or `working`, as the TUI sends it.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub inject: Option<String>,
 }

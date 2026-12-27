@@ -6,6 +6,7 @@ import { cfgRecap } from "../modes/settings";
 import idleRecapPrompt from "../prompts/system/recap-user.md" with { type: "text" };
 import { nextActionableTask } from "../tools/todo";
 import type { AgentSession, AgentSessionEvent } from "./agent-session";
+import { priorMessageWasGenerated } from "./idle-maintenance";
 
 export interface RpcSessionRecap {
 	id: number;
@@ -160,13 +161,24 @@ export class SessionRecapController {
 					text: row.text,
 					createdAt: row.createdAt,
 					sourceLeafId: row.sourceLeafId,
-					stale: row.sourceLeafId === null ? null : row.sourceLeafId !== session.sessionManager.getLeafId(),
+					stale: row.sourceLeafId === null ? null : row.sourceLeafId !== this.#conversationLeaf(),
 				};
 			}
 		} catch {
 			snapshot.error = "Session recap storage unavailable";
 		}
 		return snapshot;
+	}
+
+	/** The leaf below trailing usage records: billing a recap must not make its own source look outdated. */
+	#conversationLeaf(): string | null {
+		const manager = this.session.sessionManager;
+		let leaf = manager.getLeafId();
+		for (let entry = leaf ? manager.getEntry(leaf) : undefined; entry?.type === "model_usage";) {
+			leaf = entry.parentId;
+			entry = leaf ? manager.getEntry(leaf) : undefined;
+		}
+		return leaf;
 	}
 
 	#idle(): boolean {
@@ -203,14 +215,14 @@ export class SessionRecapController {
 			source.sessionFile === manager.getSessionFile() &&
 			source.cwd === manager.getCwd() &&
 			source.dbPath === getHistoryDbPath() &&
-			source.leafId === manager.getLeafId() &&
+			source.leafId === this.#conversationLeaf() &&
 			source.model === this.session.model
 		);
 	}
 
 	#schedule(): void {
 		const session = this.session;
-		if (!this.#idle() || !session.model || session.messages.length === 0) return;
+		if (!this.#idle() || !session.model || !priorMessageWasGenerated(session.messages)) return;
 		const manager = session.sessionManager;
 		const source: RecapSource = {
 			epoch: this.#epoch,
@@ -219,7 +231,7 @@ export class SessionRecapController {
 			sessionFile: manager.getSessionFile(),
 			cwd: manager.getCwd(),
 			dbPath: getHistoryDbPath(),
-			leafId: manager.getLeafId(),
+			leafId: this.#conversationLeaf(),
 			model: session.model,
 		};
 		// Repeated terminal notifications and reconnect/read traffic must not buy
@@ -266,7 +278,11 @@ export class SessionRecapController {
 		this.#attempted = source;
 		this.#error = undefined;
 		try {
-			const { replyText } = await session.runEphemeralTurn({ promptText, signal: request.abort.signal });
+			const { replyText } = await session.runEphemeralTurn({
+				promptText,
+				purpose: "recap",
+				signal: request.abort.signal,
+			});
 			if (request.abort.signal.aborted || !this.#owns(source) || !this.#idle()) return;
 			if (!replyText.trim()) return;
 			const persisted = session.sessionManager.recordRecap(replyText, source.leafId);

@@ -18,7 +18,8 @@ the patch is dropped or upstream supersedes it.
   - `set_active_tools`; per-prompt image counts for branching;
   - optional `clientMessageId` on `prompt`/`steer`/`follow_up`, kept through queues, skill expansion
     and persisted history;
-  - `get_state.cwd`: the directory the session actually runs in;
+  - `get_state.cwd`: the directory the session actually runs in; `get_state.preferredModel`: the
+    model a usage fallback stands in for;
   - on-demand composer assists, side turns on the session's model and context that never enter
     history and journal their usage (`predict_message`: up to four next-message alternatives;
     `revise_prompt`: a draft rewritten per instructions in the user's voice, usage purpose
@@ -40,9 +41,11 @@ the patch is dropped or upstream supersedes it.
     connected, relay and shared-daemon browsers are never killed; relay `stopBrowser` force-kills
     through `chromiumKill`, which signals the identities held since its own listing;
   - at exit, a temporary profile's browser is killed only when it is still provably this host's
-    own child; otherwise the browser is left alone and its profile kept;
-  - per-user daemon units: pipe children through their spawn-pinned `Process`, PTY units through
-    `PtySession.signal`/`kill`, detached and adopted units through a pinned handle; the store keeps
+    own child; another live process under its PID is left alone and the profile kept.
+    Puppeteer's own exit listener still kills the group of a browser it launched;
+  - per-user daemon units: pipe children through their spawn-pinned `Process`, PTY, detached and
+    adopted units through a pinned handle (PTY: `PtySession.pinnedProcess()`, a direct signal through
+    `PtySession.signal`); a stop never touches a launch newer than itself; the store keeps
     the exact `Process.identity()` and a process is re-adopted or stopped after a daemon restart
     only on an exact match, otherwise it stays on the board as `failed` and is never signalled;
   - MCP stdio servers stop through their pinned identity.
@@ -76,7 +79,10 @@ the patch is dropped or upstream supersedes it.
 - PTY runs pin the child at spawn (before `onStart`) and at adoption; kills and
   `PtySession.signal(signal)` go only through that identity, never the terminal's foreground group.
 - Process-tree termination protects Unix host ancestors and their groups and revalidates pinned
-  group ownership before escalation. The ancestor walk ends at parent 0 (containers) and at an
+  group ownership before escalation: once the root is gone, its group is killed only while the
+  unreaped root or a pinned member still anchors the group id. While a service cleans up, what joins
+  its group is pinned; a helper it started too late for that is left alone, and the daemon logs it and
+  says so in the unit's `exitReason`. The ancestor walk ends at parent 0 (containers) and at an
   ancestor owned by another user (protected with its group), instead of refusing every kill.
 - `chromiumKill` kills a Chromium browser's processes through the pinned listing (handles on
   Windows); Linux `chromiumExit` sends its SIGTERM the same way.

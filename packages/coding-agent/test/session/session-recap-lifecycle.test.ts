@@ -131,6 +131,17 @@ describe("shared idle recap lifecycle", () => {
 		await flushMicrotasks();
 	}
 
+	it("journals what a recap cost without making the recap outdated or buying another", async () => {
+		await beginRecap();
+		await finishRecap();
+		const usage = session.sessionManager.getEntries().filter(entry => entry.type === "model_usage");
+		expect(usage).toMatchObject([{ purpose: "recap" }]);
+		expect(session.getSessionRecap().recap).toMatchObject({ stale: false });
+		vi.advanceTimersByTime(60_000);
+		await flushMicrotasks();
+		expect(requests).toHaveLength(1);
+	});
+
 	it("buys no recap from a model whose side turns miss the conversation's prompt cache", async () => {
 		setRuntimeProviderRule("anthropic", { "side-turn-cache": "never" });
 		try {
@@ -219,7 +230,10 @@ describe("shared idle recap lifecycle", () => {
 		await flushMicrotasks();
 		expect(requests).toHaveLength(1);
 		expect(JSON.stringify(session.messages)).toBe(messagesBefore);
-		expect(await Bun.file(file).text()).toBe(historyBefore);
+		// Only the recap's own usage record is appended.
+		const appended = (await Bun.file(file).text()).slice(historyBefore.length).trim().split("\n");
+		expect((await Bun.file(file).text()).startsWith(historyBefore)).toBe(true);
+		expect(appended.map(line => JSON.parse(line).type)).toEqual(["model_usage"]);
 		expect(session.isStreaming).toBe(false);
 
 		cfgRecapEnabled.set(session.settings, false);

@@ -3667,10 +3667,35 @@
 				},
 				"sessionSkills": {
 					"$ref": "#/$defs/SessionSkillsState"
+				},
+				"preferredModel": {
+					"$ref": "#/$defs/PreferredModel",
+					"description": "The model a usage fallback stands in for; absent while the session runs the model it was given."
 				}
 			},
 			"required": [
 				"sessionId"
+			]
+		},
+		"PreferredModel": {
+			"type": "object",
+			"properties": {
+				"selector": {
+					"type": "string",
+					"description": "`provider/id` of the model the session left."
+				},
+				"returns": {
+					"type": "boolean",
+					"description": "Whether the session returns to it by itself once its usage recovers."
+				},
+				"resetsAt": {
+					"type": "number",
+					"description": "Earliest reported reset of its usage (epoch ms)."
+				}
+			},
+			"required": [
+				"selector",
+				"returns"
 			]
 		},
 		"PublishedShellJob": {
@@ -6406,7 +6431,7 @@
 				},
 				"inject": {
 					"type": "string",
-					"description": "Steering prompt from the `<inject>` block of a completed turn asked with `inject: true`, as the TUI sends it."
+					"description": "Steering prompt from the `<inject>` block of a completed turn asked with `inject` or `working`, as the TUI sends it."
 				}
 			},
 			"required": [
