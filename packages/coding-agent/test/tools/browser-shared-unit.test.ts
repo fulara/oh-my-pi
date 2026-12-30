@@ -423,6 +423,20 @@ describe("ensureSharedBrowser", () => {
 			expect(stub.leases.size).toBe(0);
 		});
 
+		// Fura fork: the daemon reports a process it could not stop or verify as `failed` and keeps its pid.
+		it("leaves the profile of a Chrome the daemon could not stop alone", async () => {
+			const { pid } = await holdProfile();
+			const sessions = path.join(profile, "Default", "Sessions");
+			fs.mkdirSync(sessions, { recursive: true });
+			Object.assign(seedLiveUnit(9101), { state: "failed", pids: [pid] });
+
+			const { message } = await attachError();
+
+			expect(message).toContain("could not stop or verify");
+			expect(fs.existsSync(sessions)).toBe(true);
+			expect(stub.opens).toEqual([]);
+		});
+
 		it("keeps the existing error when the daemon refuses the start", async () => {
 			// A daemon that refused the start may still run its own Chrome on the profile.
 			await holdProfile();

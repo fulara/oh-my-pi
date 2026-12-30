@@ -50,6 +50,8 @@ the patch is dropped or upstream supersedes it.
     only on an exact match, otherwise it stays on the board as `failed` and is never signalled;
   - MCP stdio servers stop through their pinned identity.
 - Adopting a pid under the name of an unverified daemon unit is refused.
+- The shared browser's profile is not prepared or reused while a Chrome that the daemon could not stop or
+  verify still holds it.
 - A disasm worker whose identity cannot be verified after a daemon restart keeps its database lock
   for the daemon's lifetime.
 - The RPC `branch` command returns the selected images with the text.

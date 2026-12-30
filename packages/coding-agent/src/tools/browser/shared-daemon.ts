@@ -172,6 +172,9 @@ export async function ensureSharedBrowser(opts: {
 				`Shared browser daemon unavailable: ${reason ? `${reason}, and ` : ""}another omp process held the shared browser profile while starting Chrome. \`omp ps\` lists the ${name} unit.`,
 			);
 		}
+		// The attempt above may have failed to stop the running Chrome.
+		const current = reason === undefined ? existing : await describeUnit(client, identity, opts.signal);
+		await refuseUnmanagedChrome(current, userDataDir);
 		await seedOwnedProfilePreferences(userDataDir);
 		await discardOwnedProfileSessions(userDataDir);
 		const replace = reason !== undefined;
@@ -309,12 +312,27 @@ export async function restartSharedBrowser(unit: UnitSnapshot, signal?: AbortSig
 		if (isLiveUnit(stopped)) {
 			throw new Error(`${unit.key} is still ${stopped.state} after the stop; it was not restarted`);
 		}
+		await refuseUnmanagedChrome(stopped, userDataDir);
 		await seedOwnedProfilePreferences(userDataDir);
 		await discardOwnedProfileSessions(userDataDir);
 		return (await client.request({ op: "restart", unit: unit.id }, signal)).unit;
 	} finally {
 		claim.release();
 	}
+}
+
+/** Fura fork: the daemon lists a process it could not stop or verify as `failed`, with its pid. */
+function leftRunning(unit: UnitSnapshot): boolean {
+	return unit.state === "failed" && unit.pids.length > 0;
+}
+
+/** Fura fork: never prepare a profile that such a Chrome still uses. */
+async function refuseUnmanagedChrome(unit: UnitSnapshot | undefined, userDataDir: string): Promise<void> {
+	const holder = unit && leftRunning(unit) ? await findProfileLockOwner(userDataDir) : null;
+	if (!holder) return;
+	throw new ToolError(
+		`Shared browser daemon unavailable: its profile ${userDataDir} is still held by ${holder.executable} (pid ${holder.owner.pid}), which the omp daemon could not stop or verify. Close it, then retry.`,
+	);
 }
 
 /** The last lines Chrome printed under the daemon, one line; empty when the daemon has none to give. */
@@ -408,7 +426,7 @@ async function checkSharedBrowserReachable(scope: SharedTargetScope, deps: Share
 		// The stop targets only the generation that failed the probes. `stopUnit` absorbs a refused stop, so only a
 		// terminal snapshot proves it: reporting a stop that never happened would make the caller forget open targets.
 		const stopped = await stopUnit(client, existing, signal);
-		if (stopped?.state !== "exited" && stopped?.state !== "failed") {
+		if (!stopped || isLiveUnit(stopped) || leftRunning(stopped)) {
 			logger.debug("Shared browser stop was not confirmed", { daemon: scope.daemonName, state: stopped?.state });
 			return false;
 		}

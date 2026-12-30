@@ -61,6 +61,8 @@ const RESTART_MAX_DELAY_MS = 30_000;
 const RESTART_BACKOFF_BASE_MS = 1_000;
 /** Uptime after which a crash no longer counts toward the restart backoff. */
 const RESTART_STABLE_MS = 30_000;
+/** Fura fork: `exitReason` of a stopped unit whose descendants could not be proven ours and were left alone. */
+const LEFTOVERS_NOTE = "processes it started may still be running";
 /** Terminal `proc` units kept per scope for `logs`/`describe`; older history is deleted. */
 const MAX_TERMINAL_UNITS_PER_SCOPE = 10;
 /** How often a detached unit's log and liveness are polled. */
@@ -714,7 +716,7 @@ export class UnitTable {
 	async stop(operation: Op<"stop">): Promise<DaemonResults["stop"]> {
 		const entry = this.#resolve(operation.unit);
 		if (operation.generation === undefined || operation.generation === entry.snapshot.generation) {
-			await this.#stopEntry(entry, operation.timeoutMs, "stopped");
+			await this.#stopEntry(entry, operation.timeoutMs, "stopped", false, operation.generation);
 			this.#assertNotDetached(entry);
 		}
 		return { unit: copySnapshot(entry.snapshot) };
@@ -2384,13 +2386,13 @@ export class UnitTable {
 		}
 		this.#transition(entry);
 		if (completion) this.#ownerConnections.get(owner!)?.connection.send(completion);
+		this.#onLivenessChange();
 	}
 
 	/** Fura fork: the unit's main process is gone, but something it started could not be proven ours and was left alone. */
 	#reportLeftovers(entry: UnitEntry): void {
 		const snapshot = entry.snapshot;
-		const note = "processes it started may still be running";
-		snapshot.exitReason = snapshot.exitReason ? `${snapshot.exitReason}; ${note}` : note;
+		snapshot.exitReason = snapshot.exitReason ? `${snapshot.exitReason}; ${LEFTOVERS_NOTE}` : LEFTOVERS_NOTE;
 		this.#transition(entry);
 	}
 
@@ -2407,7 +2409,14 @@ export class UnitTable {
 		);
 	}
 
-	async #stopEntry(entry: UnitEntry, timeoutMs: number, reason: string, flush = false): Promise<void> {
+	/** With `generation`, stops only that one; otherwise whatever runs now. */
+	async #stopEntry(
+		entry: UnitEntry,
+		timeoutMs: number,
+		reason: string,
+		flush = false,
+		generation?: string,
+	): Promise<void> {
 		clearTimeout(entry.idleTimer);
 		entry.idleTimer = undefined;
 		entry.snapshot.idleAt = undefined;
@@ -2441,6 +2450,8 @@ export class UnitTable {
 		}
 		await this.#refreshDetached(entry);
 		if (entry.removedByDetach || isTerminal(entry.snapshot.state)) return;
+		// Fura fork: the log read above can outlast the named generation and see its replacement start.
+		if (generation !== undefined && generation !== entry.snapshot.generation) return;
 		runtime.stopRequested = true;
 		runtime.stopReason = reason;
 		runtime.notify?.notifier.stop();
@@ -2654,6 +2665,7 @@ export class UnitTable {
 			);
 			return;
 		}
+		let leftovers = false;
 		if (wasLive && pid !== undefined && isSameProcess(pid, stored.pidStartedAt)) {
 			// Fura fork: only the exact recorded identity is stopped; anything unverifiable is reported.
 			const pinned = pinIdentity(pid, stored.pidIdentity);
@@ -2663,13 +2675,18 @@ export class UnitTable {
 			}
 			if (!(await terminateUnitProcess(entry, pinned, 500, 2_000))) {
 				logger.warn("Stopped daemon unit left processes running", { id: stored.id, key: stored.snapshot.key });
+				if (pinned.status() === "running") {
+					this.#markUnverified(entry, "it did not exit when killed");
+					return;
+				}
+				leftovers = true;
 			}
 		}
 		if (wasLive) {
 			entry.snapshot.state = "exited";
 			entry.snapshot.pids = [];
 			entry.snapshot.exitedAt = Date.now();
-			entry.snapshot.exitReason = "daemon exited";
+			entry.snapshot.exitReason = leftovers ? `daemon exited; ${LEFTOVERS_NOTE}` : "daemon exited";
 			entry.snapshot.readyPending = undefined;
 			entry.pidStartedAt = undefined;
 			entry.pidIdentity = undefined;

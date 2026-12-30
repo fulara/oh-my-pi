@@ -673,7 +673,8 @@ export class DisasmWorker {
 					// Windows has no per-process SIGINT (kill terminates); the worker's reader thread handles this frame.
 					await this.#writeFrame(JSON.stringify({ interrupt: id }));
 				} else if (this.#pinned) {
-					this.#pinned.killTree(signalNumber("SIGINT"));
+					// The worker alone, once: a second SIGINT could interrupt its cleanup.
+					this.#pinned.signal(signalNumber("SIGINT"));
 				} else {
 					logger.warn(`${this.#backend.label} worker has no pinned identity; not interrupting it`, {
 						id: this.id,
