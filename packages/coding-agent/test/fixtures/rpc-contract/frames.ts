@@ -469,6 +469,14 @@ export const rpcContractFixtures = [
 		>,
 	},
 	{
+		name: "command-get-context-breakdown",
+		category: "command",
+		frame: { id: "cmd-context-breakdown-1", type: "get_context_breakdown" } satisfies Extract<
+			RpcCommand,
+			{ type: "get_context_breakdown" }
+		>,
+	},
+	{
 		name: "command-predict-message",
 		category: "command",
 		frame: { id: "cmd-predict-message-1", type: "predict_message" } satisfies Extract<
@@ -1029,6 +1037,27 @@ export const rpcContractFixtures = [
 			success: true,
 			data: { records: [btwCompletedRecord] },
 		} satisfies Extract<RpcResponse, { command: "get_btw_history"; success: true }>,
+	},
+	{
+		name: "response-get-context-breakdown",
+		category: "response",
+		frame: {
+			id: "cmd-context-breakdown-1",
+			type: "response",
+			command: "get_context_breakdown",
+			success: true,
+			data: {
+				contextWindow: 200000,
+				usedTokens: 50000,
+				autoCompactBufferTokens: 30000,
+				freeTokens: 120000,
+				thresholdTokens: 170000,
+				categories: [
+					{ id: "system-prompt", label: "System prompt", tokens: 50000 },
+					{ id: "skills", label: "Skills", tokens: 0 },
+				],
+			},
+		} satisfies Extract<RpcResponse, { command: "get_context_breakdown"; success: true }>,
 	},
 	{
 		name: "response-predict-message",

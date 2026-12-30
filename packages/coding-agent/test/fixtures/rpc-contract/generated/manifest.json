@@ -40,6 +40,11 @@
     "file": "command-get-btw-history.json"
   },
   {
+    "name": "command-get-context-breakdown",
+    "category": "command",
+    "file": "command-get-context-breakdown.json"
+  },
+  {
     "name": "command-get-messages-page",
     "category": "command",
     "file": "command-get-messages-page.json"
@@ -293,6 +298,11 @@
     "name": "response-get-btw-history",
     "category": "response",
     "file": "response-get-btw-history.json"
+  },
+  {
+    "name": "response-get-context-breakdown",
+    "category": "response",
+    "file": "response-get-context-breakdown.json"
   },
   {
     "name": "response-get-messages",
